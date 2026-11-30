@@ -44,6 +44,8 @@ button.primary { background: var(--pri); border-color: var(--pri); color: var(--
 button.danger { color: var(--bad); border-color: var(--bad); }
 button.save { background: var(--ok); border-color: var(--ok); }
 body.nokey .gem { display: none; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; }
+.chip { border: 1px solid var(--line); border-radius: 14px; padding: 2px 10px; font-size: 13px; }
 button.sm { padding: 4px 8px; font-size: 13px; }
 button:disabled { opacity: .5; cursor: default; }
 .muted { color: var(--muted); } .small { font-size: 12.5px; }

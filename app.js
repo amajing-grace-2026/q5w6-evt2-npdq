@@ -19,7 +19,23 @@
   var settings = load(KEY_SET, { am: SO.AM_NAME, apiKey: '', model: 'gemini-2.5-flash', lastStore: '' });
   var specCache = load(KEY_SPEC, {});
   var typeDict = load(KEY_DICT, {});
-  var draft = null;          // { id, rows, warnings }
+  var draft = null;
+  // data lama: brand "Local Brand" -> nama merek asli (kata pertama teks tipe)
+  (function migrate() {
+    var ch = 0;
+    reports.forEach(function (rp) { rp.rows.forEach(function (r) {
+      if (r.brand !== 'Local Brand') return;
+      var w = ((r.src || r.remarks || '').match(/^[A-Za-z]+/) || [])[0];
+      if (w) { r.brand = SO.brandOf(w); ch++; }
+    }); });
+    if (ch) save(KEY_REP, reports);
+  })();
+  function brandList() {
+    var seen = {}, out = [];
+    SO.BIG5.concat(SO.LOCAL_NAMES).forEach(function (b) { if (!seen[b]) { seen[b] = 1; out.push(b); } });
+    reports.forEach(function (rp) { rp.rows.forEach(function (r) { if (r.brand && !seen[r.brand]) { seen[r.brand] = 1; out.push(r.brand); } }); });
+    return out;
+  }          // { id, rows, warnings }
 
   /* ---------- tabs ---------- */
   $('tabs').addEventListener('click', function (e) {
@@ -30,6 +46,7 @@
     document.querySelectorAll('#tabs button').forEach(function (x) { x.classList.toggle('on', x.dataset.tab === name); });
     document.querySelectorAll('.tab').forEach(function (x) { x.classList.toggle('on', x.id === 'tab-' + name); });
     if (name === 'data') renderList();
+    if (name === 'pusat') renderPusat();
   }
 
   /* ---------- store dropdowns ---------- */
@@ -82,10 +99,11 @@
       (p.achieve && p.achieve.unit != null ? ' · Pencapaian Unit ' + p.achieve.unit : '') + (p.achieve && p.achieve.accy != null ? ' / Accy ' + p.achieve.accy : '');
     $('noRows').classList.toggle('hide', draft.rows.length > 0);
     $('rows').innerHTML = draft.rows.map(function (r, i) {
-      var segs = SO.SEGMENTS[r.brand] || [], cg = SO.CPUGPU[r.brand + '|' + r.segment] || [];
+      var segs = SO.segmentsOf(r.brand), cg = SO.cpuGpuOf(r.brand, r.segment);
       return '<tr data-i="' + i + '">' +
         '<td>' + (i + 1) + '</td>' +
-        '<td><select data-f="brand">' + opt(SO.BRANDS, r.brand) + '</select></td>' +
+        '<td><select data-f="brand">' + opt(brandList(), r.brand) + '<option value="__other">Merek lain…</option></select>' +
+          (SO.pusatBrand(r.brand) !== r.brand ? '<div class="small muted">Pusat: Local Brand</div>' : '') + '</td>' +
         '<td><select data-f="segment" class="' + (r.segment ? '' : 'need') + '">' + opt(segs, r.segment, true) + '</select></td>' +
         '<td><select data-f="cpugpu" class="' + (r.cpugpu ? '' : 'need') + '">' + opt(cg, r.cpugpu, true) + '</select></td>' +
         '<td class="q"><input type="number" min="0" data-f="qty" value="' + esc(r.qty) + '"></td>' +
@@ -100,10 +118,18 @@
   $('rows').addEventListener('change', function (e) {
     var el = e.target, tr = el.closest('tr'); if (!tr || !el.dataset.f) return;
     var r = draft.rows[+tr.dataset.i], f = el.dataset.f;
+    if (f === 'brand' && el.value === '__other') {
+      var nm = prompt('Nama merek:', '');
+      if (!nm || !nm.trim()) { renderDraft(); return; }
+      el = { value: SO.brandOf(nm.trim()) };
+    }
     r[f] = f === 'qty' ? Number(el.value) : el.value;
-    if (f === 'brand') { r.segment = ''; r.cpugpu = ''; }
+    if (f === 'brand') {
+      var sp = SO.readSpec(r.src || r.remarks);
+      r.segment = SO.guessSegment(r.brand, r.src || r.remarks, sp); r.cpugpu = SO.pickCpuGpu(r.brand, r.segment, sp);
+    }
     if (f === 'segment') {
-      var list = SO.CPUGPU[r.brand + '|' + r.segment] || [];
+      var list = SO.cpuGpuOf(r.brand, r.segment);
       r.cpugpu = SO.pickCpuGpu(r.brand, r.segment, SO.readSpec(r.src || r.remarks)) || (list.length === 1 ? list[0] : '');
     }
     if (f === 'remarks') r.flag = /⚠/.test(r.remarks);
@@ -117,7 +143,7 @@
   });
   $('btnAdd').addEventListener('click', function () {
     if (!draft) draft = { rows: [], warnings: [] };
-    draft.rows.push({ id: uid(), brand: 'Asus', segment: '', cpugpu: '', qty: 1, remarks: '', remarks2: '', flag: false, src: '' });
+    draft.rows.push({ id: uid(), brand: 'Asus', brandRaw: '', model: '', segment: '', cpugpu: '', qty: 1, remarks: '', remarks2: '', flag: false, src: '' });
     renderDraft();
   });
   $('btnSpecAll').addEventListener('click', function () {
@@ -186,13 +212,36 @@
     }
   });
 
-  $('btnExport').addEventListener('click', function () {
+  function exportFile(pusat) {
     var list = filtered();
-    if (!list.length) { toast('Tidak ada data untuk diexport'); return; }
-    var blob = XLSXW.build([SO.sellGrid(list), SO.invGrid()]);
+    if (!list.length) { toast('Tidak ada data untuk diexport'); return false; }
     var ds = list.map(function (r) { return r.date; }).sort(), a = ds[0], b = ds[ds.length - 1];
-    download(blob, 'Daily Sellout ' + (a === b ? a : a + ' sd ' + b) + '.xlsx');
-  });
+    download(XLSXW.build([SO.sellGrid(list, pusat), SO.invGrid()]),
+      'Daily Sellout ' + (a === b ? a : a + ' sd ' + b) + (pusat ? ' - Format Pusat' : ' - Semua Brand') + '.xlsx');
+    return true;
+  }
+  $('btnExport').addEventListener('click', function () { exportFile(false); });
+  $('btnExportPusat').addEventListener('click', function () { exportFile(true); });
+  $('btnExportBoth').addEventListener('click', function () { if (exportFile(false)) setTimeout(function () { exportFile(true); }, 700); });
+
+  /* ---------- tab Format Pusat ---------- */
+  function renderPusat() {
+    var list = filtered(), f = $('fFrom').value, t = $('fTo').value, s = storeByCode($('fStore').value);
+    $('pusatFilter').textContent = 'Data: ' + (f || t ? (f ? fmtDate(f) : 'awal') + ' s/d ' + (t ? fmtDate(t) : 'akhir') : 'semua tanggal') +
+      ' · ' + (s ? s.name : 'semua toko') + ' (atur filter di tab Data)';
+    var sum = {}, rows = [];
+    list.slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }).forEach(function (rp) {
+      rp.rows.forEach(function (r) {
+        var pb = SO.pusatBrand(r.brand);
+        sum[pb] = (sum[pb] || 0) + (Number(r.qty) || 0);
+        rows.push('<tr><td>' + fmtDate(rp.date) + '</td><td>' + esc(rp.storeName) + '</td><td><b>' + esc(pb) + '</b>' +
+          (pb !== r.brand ? '<div class="small muted">asli: ' + esc(r.brand) + '</div>' : '') + '</td><td>' + esc(r.segment) + '</td><td>' + esc(r.cpugpu) + '</td><td>' + r.qty + '</td></tr>');
+      });
+    });
+    $('pusatSum').innerHTML = Object.keys(sum).length ? SO.BIG5.concat(['Local Brand']).filter(function (b) { return sum[b]; })
+      .map(function (b) { return '<span class="chip">' + esc(b) + ': <b>' + sum[b] + '</b></span>'; }).join('') : '';
+    $('pusatRows').innerHTML = rows.join('') || '<tr><td colspan="6" class="muted">Belum ada data.</td></tr>';
+  }
   function download(blob, name) {
     var url = URL.createObjectURL(blob), a = document.createElement('a');
     a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();

@@ -114,6 +114,7 @@
 
   /* ---------- tebak segmen per brand ---------- */
   function guessSegment(brand, text, spec) {
+    brand = pusatBrand(brand);
     var u = ' ' + String(text).toUpperCase() + ' ';
     if (brand === 'Asus') {
       if (/MOUSE|\bTAS\b|\bBAG\b|BACKPACK|RANSEL|SLEEVE|KEYBOARD|HEADSET|EARPHONE|CHARGER|ADAPTOR|ADAPTER|MOUSEPAD|\bPAD\b|AKSESORIS|ACCY|ACCESSOR|KERIS|GLADIUS|HARPE|CETRA|CHAKRAM|MARSHMALLOW|STYLUS|\bPEN\b|HUB|DOCK/.test(u)) return 'ACCY';
@@ -158,6 +159,7 @@
   }
 
   function pickCpuGpu(brand, segment, spec) {
+    brand = pusatBrand(brand);
     var list = CPUGPU[brand + '|' + segment];
     if (!list) return '';
     if (list.length === 1 && list[0] === 'N/A') return 'N/A';
@@ -175,8 +177,16 @@
 
   function brandOf(word) {
     var w = String(word).toUpperCase().replace(/[^A-Z]/g, '');
-    return BIG[w] || 'Local Brand';
+    if (BIG[w]) return BIG[w];
+    // merek lokal tetap pakai namanya sendiri (Axioo, Advan, Infinix, SPC ...)
+    return w.length <= 3 ? w : w.charAt(0) + w.slice(1).toLowerCase();
   }
+  // format pusat: selain 5 merek besar digabung jadi "Local Brand"
+  var BIG5 = ['Asus', 'Acer', 'Lenovo', 'HP', 'MSI'];
+  function pusatBrand(b) { return BIG5.indexOf(b) >= 0 ? b : 'Local Brand'; }
+  function segmentsOf(b) { return SEGMENTS[pusatBrand(b)] || []; }
+  function cpuGpuOf(b, seg) { return CPUGPU[pusatBrand(b) + '|' + seg] || []; }
+  var LOCAL_NAMES = LOCAL_KNOWN.filter(function (x) { return ['MACBOOK', 'REDMI', 'SURFACE'].indexOf(x) < 0; }).map(brandOf);
 
   /* ---------- Remarks ---------- */
   function buildRemarks(brandRaw, model, spec, brand, segment) {
@@ -252,7 +262,7 @@
   }
   function applyInfo(row, info) {
     var s = specFromInfo(info);
-    if (row.brand === 'Local Brand') row.segment = info.gpuType === 'dedicated' ? 'Gaming' : 'Mainstream';
+    if (pusatBrand(row.brand) === 'Local Brand') row.segment = info.gpuType === 'dedicated' ? 'Gaming' : 'Mainstream';
     else if (!row.segment) row.segment = guessSegment(row.brand, row.src + ' ' + (info.model || ''), { gpu: s.gpu });
     var spec = info.gpuType === 'dedicated' ? { gpu: s.gpu } : { cpu: s.cpu };
     var cg = pickCpuGpu(row.brand, row.segment, spec);
@@ -271,7 +281,7 @@
       if (info.gpuType === 'dedicated') spec.gpu = s2.gpu; else spec.cpu = s2.cpu;
     }
     var seg = guessSegment(brand, brandRaw + ' ' + model, spec);
-    if (info && info.segment && (SEGMENTS[brand] || []).indexOf(info.segment) >= 0 && (!seg || brand !== 'Local Brand')) seg = info.segment;
+    if (info && info.segment && segmentsOf(brand).indexOf(info.segment) >= 0 && (!seg || pusatBrand(brand) !== 'Local Brand')) seg = info.segment;
     var cg = pickCpuGpu(brand, seg, spec);
     var rem = buildRemarks(brandRaw, model, spec, brand, seg);
     return { brand: brand, segment: seg, cpugpu: cg, qty: qty, remarks: rem.text, remarks2: info && info.spec ? info.spec : '', flag: rem.flag, full: rem.full,
@@ -375,12 +385,12 @@
   var INVENTORY_COLS = ['Count Date', 'Store Code', 'FS Name', 'Branch', 'AM Name', 'Segment', 'CPU/GPU', 'Inventory Qty (On Hand)', 'Remarks'];
 
   /* laporan tersimpan -> grid untuk xlsx.js */
-  function sellGrid(reports) {
+  function sellGrid(reports, pusat) {
     var rows = [SELLOUT_COLS.map(function (h) { return { v: h, s: 'h' }; })];
     reports.slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : a.storeName < b.storeName ? -1 : 1; })
       .forEach(function (rp) {
         rp.rows.forEach(function (r) {
-          rows.push([{ v: excelSerial(rp.date), s: 'd' }, rp.storeCode, rp.storeName, rp.branch, r.brand, r.segment, r.cpugpu,
+          rows.push([{ v: excelSerial(rp.date), s: 'd' }, rp.storeCode, rp.storeName, rp.branch, pusat ? pusatBrand(r.brand) : r.brand, r.segment, r.cpugpu,
             Number(r.qty) || 0, rp.am || AM_NAME, r.flag ? { v: r.remarks, s: 'flag' } : r.remarks, r.remarks2 || '']);
         });
       });
@@ -391,7 +401,7 @@
   }
 
   global.SO = {
-    STORES: STORES, AM_NAME: AM_NAME, BRANDS: BRANDS, SEGMENTS: SEGMENTS, CPUGPU: CPUGPU,
+    STORES: STORES, AM_NAME: AM_NAME, BRANDS: BRANDS, BIG5: BIG5, LOCAL_NAMES: LOCAL_NAMES, brandOf: brandOf, pusatBrand: pusatBrand, segmentsOf: segmentsOf, cpuGpuOf: cpuGpuOf, SEGMENTS: SEGMENTS, CPUGPU: CPUGPU,
     SELLOUT_COLS: SELLOUT_COLS, INVENTORY_COLS: INVENTORY_COLS,
     parseDate: parseDate, readSpec: readSpec, guessSegment: guessSegment, pickCpuGpu: pickCpuGpu,
     buildRemarks: buildRemarks, makeRow: makeRow, TYPE_SEED: TYPE_SEED, findType: findType, typeKey: typeKey, typeName: typeName, applyInfo: applyInfo, parseReport: parseReport, toRows: toRows,

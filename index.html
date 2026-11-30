@@ -16,6 +16,7 @@
   <nav class="tabs" id="tabs">
     <button data-tab="input" class="on">Input</button>
     <button data-tab="data">Data <span id="cnt" class="pill">0</span></button>
+    <button data-tab="pusat">Format Pusat</button>
     <button data-tab="inv">Inventory</button>
     <button data-tab="set">Pengaturan</button>
   </nav>
@@ -76,7 +77,7 @@
         <label>Toko<select id="fStore"><option value="">Semua toko</option></select></label>
       </div>
       <div class="row">
-        <button id="btnExport" class="primary">Download Excel</button>
+        <button id="btnExport" class="primary">Download Excel (Semua Brand)</button>
         <button id="btnBackup" class="ghost">Backup (.json)</button>
         <label class="ghost filebtn">Restore<input type="file" id="fRestore" accept=".json,application/json"></label>
         <span class="grow"></span>
@@ -85,6 +86,23 @@
       <div id="dataSum" class="muted small"></div>
     </div>
     <div id="list"></div>
+  </section>
+
+  <!-- ============ FORMAT PUSAT ============ -->
+  <section id="tab-pusat" class="tab">
+    <div class="card">
+      <h2>Konversi ke Format Pusat</h2>
+      <p class="muted small">Sama dengan data asli, tapi semua merek selain Asus, Acer, Lenovo, HP dan MSI ditulis <b>Local Brand</b>. Nama merek asli tetap ada di kolom Remarks.</p>
+      <div id="pusatFilter" class="small muted"></div>
+      <div id="pusatSum" class="chips"></div>
+      <div class="row">
+        <button id="btnExportPusat" class="primary">Download Excel (Format Pusat)</button>
+        <button id="btnExportBoth" class="save primary">Download 2 file sekaligus</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="tablewrap"><table class="plain"><thead><tr><th>Date</th><th>FS Name</th><th>Brand</th><th>Segment</th><th>CPU/GPU</th><th>Qty</th></tr></thead><tbody id="pusatRows"></tbody></table></div>
+    </div>
   </section>
 
   <!-- ============ INVENTORY ============ -->
