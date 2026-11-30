@@ -126,6 +126,10 @@
       <div class="row"><button id="btnSaveSet" class="primary">Simpan pengaturan</button><span id="setMsg" class="muted small"></span></div>
     </div>
     <div class="card">
+      <h3>Data tipe ASUS</h3>
+      <p class="small">Tipe & spesifikasi ASUS diambil dari Katalog Pricelist AP (tanpa harga): <span id="asusDbInfo" class="muted"></span></p>
+    </div>
+    <div class="card">
       <h3>Kamus tipe</h3>
       <p class="muted small">Tipe yang di laporan tidak menyebut CPU/GPU (mis. "HYPE P2"). Isinya dari cek Gemini atau CPU/GPU yang kamu pilih manual saat menyimpan, dan otomatis dipakai di laporan berikutnya.</p>
       <div class="tablewrap"><table class="plain"><thead><tr><th>Tipe</th><th>CPU / GPU</th><th>Sumber</th><th></th></tr></thead><tbody id="dictList"></tbody></table></div>
@@ -138,6 +142,7 @@
 </main>
 
 <div id="toast" class="toast"></div>
+<script src="asus-db.js"></script>
 <script src="core.js"></script>
 <script src="xlsx.js"></script>
 <script src="app.js"></script>

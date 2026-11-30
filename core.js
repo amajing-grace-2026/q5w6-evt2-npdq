@@ -87,7 +87,7 @@
       if (r.cpuText === 'Intel Core ' + n) r.cpuNote = 'Core ' + n + ' dipetakan ke i' + n;
       var g = u.match(/\bGEN\s?(\d{1,2})\b|\b(\d{1,2})(?:TH|ST|ND|RD)\s?GEN\b|\bI[3579]\s+G(1[0-4]|[89])\b|\bI[3579][\s-]?(?:(1[0-4])\d{2}|([89])\d{3})[A-Z]/);
       if (g) r.gen = g[1] || g[2] || g[3] || g[4] || g[5];
-    } else if ((m = u.match(/\bRYZEN\s*([3579])\b|\bR([3579])\b|\bR([3579])[\s-]?\d{4}/))) {
+    } else if ((m = u.match(/\bRYZEN\s*(?:AI\s*)?([3579])\b|\bR([3579])\b|\bR([3579])[\s-]?\d{4}/))) {
       var rn = m[1] || m[2] || m[3]; r.cpu = 'R' + rn; r.cpuText = 'AMD Ryzen ' + rn;
     } else if (/CELERON|\bN4500\b|\bN4020\b|\bN4120\b|\bN5100\b|\bN4100\b/.test(u)) { r.cpu = 'Celeron'; m = u.match(/\b(N\d{4})\b/); r.cpuText = 'Intel Celeron' + (m ? ' ' + m[1] : ''); }
     else if (/ATHLON/.test(u)) { r.cpu = 'Athlon'; r.cpuText = 'AMD Athlon'; }
@@ -270,10 +270,81 @@
     return row;
   }
 
+  /* ---------- ASUS: cek tipe di data Katalog Pricelist AP (asus-db.js) ---------- */
+  // item = [model, series, cpu, gpu, ram, ssd, layar, kategori N/R/A]
+  function nrm(s) { return String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+  function asusIntegrated(g) { return !g || /^(UMA|INTEL|IRIS|RADEON(?!\s?RX))/i.test(String(g).trim()); }
+  function asusSegment(it) {
+    var t = (it[1] + ' ' + it[0]).toUpperCase();
+    if (it[7] === 'A') return { seg: 'ACCY' };
+    if (/FLIP/.test(t)) return { seg: 'Flip' };
+    if (/\bROG\b|ZEPHYRUS|STRIX|\bALLY\b/.test(t)) return { seg: 'ROG' };
+    if (/\bTUF\b/.test(t)) return { seg: 'TUF' };
+    if (/PRO\s?ART/.test(t) || (/CREATOR/.test(t) && /^(H\d{4}|PX|PZ|P\d)/.test(it[0]))) return { seg: 'Pro Art' };
+    if (/ZENBOOK/.test(t)) return { seg: 'Zenbook' };
+    if (/VIVOBOOK PRO|ASUS GAMING|CREATOR/.test(t)) return { seg: '', note: 'seri "' + it[1] + '" tidak ada di daftar segmen, pilih manual' };
+    if (/VIVOBOOK\s?S(\s|\d|$)/.test(t)) return { seg: 'Vivobook S' };
+    var g = guessSegment('Asus', it[0] + ' ' + it[1], {});
+    return g ? { seg: g } : { seg: '', note: 'seri "' + it[1] + '" belum dikenali, pilih segmen manual' };
+  }
+  function asusCalc(it) {
+    var sg = asusSegment(it), integ = asusIntegrated(it[3]);
+    var sp = readSpec(it[2] + ' ' + it[1]);
+    var gpu = integ ? '' : (readSpec(it[3]).gpu || (/RX\s?\d{4}/i.test(it[3]) ? 'Radeon' : ''));
+    var cg = sg.seg ? pickCpuGpu('Asus', sg.seg, { cpu: sp.cpu, gpu: gpu }) : '';
+    var note = sg.note || '';
+    if (sg.seg && !cg) note = (integ ? 'CPU ' + it[2] : 'GPU ' + it[3]) + ' tidak ada di daftar CPU/GPU ' + sg.seg + ', pilih manual';
+    return { seg: sg.seg, cg: cg, note: note, cpuNote: sp.cpuNote };
+  }
+  function asusSpecLine(it) {
+    return 'ASUS ' + it[1] + ' ' + it[0] + ' | ' + it[2] + ' | GPU ' + (asusIntegrated(it[3]) ? 'integrated' + (/UMA/i.test(it[3]) ? '' : ' ' + it[3]) : it[3]) +
+      (it[4] ? ' | RAM ' + it[4] + 'GB' : '') + (it[5] ? ' | SSD ' + it[5] + 'GB' : '') + (it[6] ? ' | ' + it[6] : '') + ' | Sumber: Pricelist AP';
+  }
+  function asusMatch(text, spec) {
+    var DB = global.SO_ASUS_DB;
+    if (!DB || !DB.items) return null;
+    if (!DB._idx) DB._idx = DB.items.map(function (it) { return { it: it, full: nrm(it[0]), base: nrm(it[0].split(/[-\s\/]/)[0]) }; });
+    var tn = nrm(text), toks = String(text).toUpperCase().split(/[^A-Z0-9]+/).filter(function (t) { return t.length >= 5 && /\d/.test(t) && /[A-Z]/.test(t); });
+    // 1) kode lengkap, mis. E1404FA-FHD321
+    var full = DB._idx.filter(function (x) { return x.full.length >= 8 && x.full !== x.base && tn.indexOf(x.full) >= 0; });
+    if (full.length) { full.sort(function (a, b) { return b.full.length - a.full.length; }); return { items: [full[0].it], exact: true, key: full[0].it[0] }; }
+    // 2) kode dasar, mis. A1404VA / FX507ZC4 / MW103 (atau awalannya, mis. A1404)
+    var same = DB._idx.filter(function (x) { return toks.indexOf(x.base) >= 0; });
+    var cand = same.length ? same : DB._idx.filter(function (x) { return toks.some(function (t) { return x.base.indexOf(t) === 0; }); });
+    if (!cand.length) return null;
+    var key = same.length ? same[0].base : toks.filter(function (t) { return cand[0].base.indexOf(t) === 0; })[0];
+    var list = cand.map(function (x) { return x.it; });
+    // persempit dengan spesifikasi yang tertulis di laporan (kalau ada)
+    function narrow(fn) { var f = list.filter(fn); if (f.length) list = f; }
+    if (spec.cpu) narrow(function (it) { return readSpec(it[2] + ' ' + it[1]).cpu === spec.cpu; });
+    if (spec.gpu) narrow(function (it) { return readSpec(it[3]).gpu === spec.gpu; });
+    if (spec.ram) narrow(function (it) { return +it[4] === spec.ram; });
+    if (spec.storage) narrow(function (it) { return it[5] + 'GB' === spec.storage || (it[5] >= 1000 && Math.round(it[5] / 1000) + 'TB' === spec.storage); });
+    return { items: list, exact: list.length === 1, key: key };
+  }
+  function uniq(a) { var o = []; a.forEach(function (x) { if (x !== '' && x != null && o.indexOf(x) < 0) o.push(x); }); return o; }
+  function asusRow(brandRaw, model, qty, spec, am) {
+    var calcs = am.items.map(asusCalc), segs = uniq(calcs.map(function (c) { return c.seg; })), cgs = uniq(calcs.map(function (c) { return c.cg; }));
+    var seg = segs.length === 1 && calcs.every(function (c) { return c.seg; }) ? segs[0] : '';
+    var cg = seg && cgs.length === 1 && calcs.every(function (c) { return c.cg; }) ? cgs[0] : '';
+    var base = buildRemarks(brandRaw, model, {}, 'Asus', 'ACCY').text;
+    var n = am.items.length, it0 = am.items[0], notes = uniq(calcs.map(function (c) { return c.note; }).concat(calcs.map(function (c) { return c.cpuNote; })));
+    var rem = base + ' | Cocok Pricelist AP: ' + (n === 1 ? it0[0] + ' (' + it0[1] + ')' : n + ' varian ' + am.key);
+    if (n > 1 && (!seg || !cg)) notes.unshift('varian berbeda segmen/CPU/GPU, pilih manual');
+    if (notes.length) rem += ' | catatan: ' + notes.join('; ');
+    var r2 = it0[7] === 'A' ? 'ASUS ' + it0[1] + ': ' + am.items.slice(0, 6).map(function (it) { return it[0]; }).join(', ') + (n > 6 ? ', …' : '') + ' | Sumber: Pricelist AP'
+      : n === 1 ? asusSpecLine(it0) : 'Pricelist AP: ' + n + ' varian ' + am.key + ' (' + am.items.slice(0, 4).map(function (it) { return it[0]; }).join(', ') + (n > 4 ? ', …' : '') + ')' +
+      ' | CPU: ' + uniq(am.items.map(function (it) { return it[2]; })).join(' / ') + ' | GPU: ' + uniq(am.items.map(function (it) { return asusIntegrated(it[3]) ? 'integrated' : it[3]; })).join(' / ') +
+      ' | RAM: ' + uniq(am.items.map(function (it) { return it[4] && it[4] + 'GB'; })).join(' / ') + ' | SSD: ' + uniq(am.items.map(function (it) { return it[5] && it[5] + 'GB'; })).join(' / ');
+    return { brand: 'Asus', segment: seg, cpugpu: cg, qty: qty, remarks: rem, remarks2: r2, flag: false, full: true, src: (brandRaw + ' ' + model).trim(),
+      brandRaw: brandRaw, model: model, needsLookup: false, fromDict: false, fromCatalog: true };
+  }
+
   function makeRow(brandRaw, model, qty, dict) {
     var brand = brandOf(brandRaw);
     if (brandRaw === 'ASUS') brand = 'Asus';
     var spec = readSpec(brandRaw + ' ' + model);
+    if (brand === 'Asus' && model) { var am = asusMatch(model, spec); if (am) return asusRow(brandRaw, model, qty, spec, am); }
     var info = !spec.cpu && !spec.gpu && model ? findType(brandRaw, model, dict) : null;
     if (info) {
       var s2 = specFromInfo(info);
