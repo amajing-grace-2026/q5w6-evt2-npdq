@@ -216,13 +216,74 @@
     var list = filtered();
     if (!list.length) { toast('Tidak ada data untuk diexport'); return false; }
     var ds = list.map(function (r) { return r.date; }).sort(), a = ds[0], b = ds[ds.length - 1];
-    download(XLSXW.build([SO.sellGrid(list, pusat), SO.invGrid()]),
-      'Daily Sellout ' + (a === b ? a : a + ' sd ' + b) + (pusat ? ' - Format Pusat' : ' - Semua Brand') + '.xlsx');
+    var g = SO.sellGrid(list, pusat);
+    download(XLSXW.build([g, SO.invGrid()]), 
+      'Daily Sellout ' + (a === b ? a : a + ' sd ' + b) + (pusat ? ' - Format Pusat' : ' - Semua Brand') + '.xlsx', g.merged);
     return true;
   }
   $('btnExport').addEventListener('click', function () { exportFile(false); });
   $('btnExportPusat').addEventListener('click', function () { exportFile(true); });
   $('btnExportBoth').addEventListener('click', function () { if (exportFile(false)) setTimeout(function () { exportFile(true); }, 700); });
+
+  /* ---------- tab Format Pusat: konversi file lama ---------- */
+  var old = null;   // { file, sheets, only, res }
+  $('oldFile').addEventListener('change', function () {
+    var f = this.files[0]; if (!f) return;
+    this.value = '';
+    $('oldInfo').textContent = 'Membaca ' + f.name + '…';
+    var p = /\.csv$/i.test(f.name) ? f.text().then(XLSXR.readCsv) : f.arrayBuffer().then(XLSXR.read);
+    p.then(function (sheets) {
+      old = { file: f.name.replace(/\.(xlsx|csv)$/i, ''), sheets: sheets };
+      var det = SO.convertWorkbook(sheets, { only: [] }, typeDict).sheets.filter(function (s) { return s.kind; });
+      if (!det.length) { old = null; $('oldInfo').textContent = 'Tidak ketemu tabel sellout/inventory di ' + f.name + ' (judul kolom seperti Date, Brand, Segment, CPU/GPU, Qty).'; renderOld(); return; }
+      // default: sheet sellout pertama + semua inventory (sheet sellout lain sering salinan)
+      var firstSell = det.filter(function (s) { return s.kind === 'sellout'; })[0];
+      old.only = det.filter(function (s) { return s.kind === 'inventory' || s === firstSell; }).map(function (s) { return s.name; });
+      old.det = det;
+      $('oldInfo').textContent = f.name + ' · ' + det.length + ' tabel ditemukan';
+      convertOld();
+    }).catch(function (e) { old = null; $('oldInfo').textContent = 'Gagal membaca file: ' + e.message; renderOld(); });
+  });
+  function convertOld() {
+    var dict = Object.assign({}, typeDict);
+    old.res = SO.convertWorkbook(old.sheets, { only: old.only }, dict);
+    old.det.forEach(function (d) { var s = old.res.sheets.filter(function (x) { return x.name === d.name; })[0]; d.n = s.n || d.n; d.rejected = s.rejected; });
+    renderOld();
+  }
+  function renderOld() {
+    $('oldBtns').classList.toggle('hide', !old);
+    if (!old) { $('oldSheets').innerHTML = ''; $('oldSum').innerHTML = ''; $('oldTable').innerHTML = ''; return; }
+    $('oldSheets').innerHTML = old.det.map(function (d) {
+      return '<label class="chip"><input type="checkbox" data-sheet="' + esc(d.name) + '" style="display:inline;width:auto;margin:0 4px 0 0"' + (old.only.indexOf(d.name) >= 0 ? ' checked' : '') + '>' +
+        esc(d.name) + ' <span class="muted">(' + (d.kind === 'inventory' ? 'inventory' : 'sellout') + (d.n ? ', ' + d.n + ' baris' : '') + ')</span></label>';
+    }).join('') + (old.det.filter(function (d) { return d.kind === 'sellout'; }).length > 1 ? '<span class="small muted">Ada lebih dari 1 sheet sellout; yang dicentang saja yang dipakai (hindari dobel).</span>' : '');
+    var r = old.res, all = r.sell.concat(r.inv), chg = all.filter(function (x) { return x.changed; }).length, fl = all.filter(function (x) { return x.flag; }).length;
+    var rej = old.det.reduce(function (a, d) { return a + (d.rejected || 0); }, 0);
+    $('oldSum').innerHTML = '<span class="chip">Sellout: <b>' + r.sell.length + '</b> baris</span>' + (r.inv.length ? '<span class="chip">Inventory: <b>' + r.inv.length + '</b></span>' : '') +
+      (function () { var m = SO.sellGrid(SO.asReports(r.sell), true).merged; return m ? '<span class="chip">Kembar Calosa Panjaitan digabung: <b>' + m + '</b></span>' : ''; })() +
+      '<span class="chip">Disesuaikan: <b>' + chg + '</b></span><span class="chip' + (fl ? ' need' : '') + '">Perlu dicek: <b>' + fl + '</b></span>' + (rej ? '<span class="chip">Status ditolak dilewati: ' + rej + '</span>' : '');
+    var only = $('oldOnlyChg').checked, rows = r.sell.filter(function (x) { return !only || x.changed || x.flag; });
+    var head = '<thead><tr><th>Date</th><th>FS Name</th><th>Brand</th><th>Segment</th><th>CPU/GPU</th><th>Qty</th><th>Catatan konversi</th></tr></thead>';
+    $('oldTable').innerHTML = head + '<tbody>' + rows.slice(0, 300).map(function (x) {
+      var pb = SO.pusatBrand(x.brand);
+      return '<tr class="' + (x.flag ? 'need' : '') + '"><td>' + esc(x.date) + '</td><td>' + esc(x.storeName) + '</td><td><b>' + esc(pb) + '</b>' + (pb !== x.brand ? '<div class="small muted">asli: ' + esc(x.brand) + '</div>' : '') +
+        '</td><td>' + esc(x.segment) + '</td><td>' + esc(x.cpugpu) + '</td><td>' + x.qty + '</td><td class="small">' + esc(x.notes.join('; ')) + '</td></tr>';
+    }).join('') + (rows.length > 300 ? '<tr><td colspan="7" class="muted">… ' + (rows.length - 300) + ' baris lagi (semua ikut di file Excel)</td></tr>' : '') + '</tbody>';
+  }
+  $('oldSheets').addEventListener('change', function (e) {
+    var cb = e.target; if (!cb.dataset.sheet) return;
+    old.only = old.only.filter(function (n) { return n !== cb.dataset.sheet; });
+    if (cb.checked) old.only.push(cb.dataset.sheet);
+    convertOld();
+  });
+  $('oldOnlyChg').addEventListener('change', renderOld);
+  function exportOld(pusat) {
+    if (!old || !old.res.sell.length && !old.res.inv.length) { toast('Belum ada data dari file'); return; }
+    var g = SO.sellGrid(SO.asReports(old.res.sell), pusat);
+    download(XLSXW.build([g, SO.invGrid(old.res.inv)]), old.file + (pusat ? ' - Format Pusat' : ' - Semua Brand') + '.xlsx', g.merged);
+  }
+  $('btnOldPusat').addEventListener('click', function () { exportOld(true); });
+  $('btnOldAll').addEventListener('click', function () { exportOld(false); });
 
   /* ---------- tab Format Pusat ---------- */
   function renderPusat() {
@@ -242,11 +303,11 @@
       .map(function (b) { return '<span class="chip">' + esc(b) + ': <b>' + sum[b] + '</b></span>'; }).join('') : '';
     $('pusatRows').innerHTML = rows.join('') || '<tr><td colspan="6" class="muted">Belum ada data.</td></tr>';
   }
-  function download(blob, name) {
+  function download(blob, name, merged) {
     var url = URL.createObjectURL(blob), a = document.createElement('a');
     a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
-    toast('Diunduh: ' + name);
+    toast('Diunduh: ' + name + (merged ? ' (' + merged + ' baris kembar Calosa Panjaitan digabung)' : ''));
   }
   $('btnBackup').addEventListener('click', function () {
     download(new Blob([JSON.stringify({ app: 'sellout-konverter', v: 1, reports: reports, specCache: specCache, typeDict: typeDict }, null, 1)], { type: 'application/json' }),

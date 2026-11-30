@@ -91,6 +91,20 @@
   <!-- ============ FORMAT PUSAT ============ -->
   <section id="tab-pusat" class="tab">
     <div class="card">
+      <h2>Konversi file lama ke Format Pusat</h2>
+      <p class="muted small">Upload file Excel yang sudah jadi (format lama, template, gabungan, atau export promotor). Kolom dicari dari judulnya, lalu Brand, Segment, CPU/GPU dan toko disesuaikan ke format pusat. Baris kuning perlu dicek.</p>
+      <label class="ghost filebtn">Pilih file Excel (.xlsx / .csv)<input type="file" id="oldFile" accept=".xlsx,.csv"></label>
+      <div id="oldInfo" class="small muted"></div>
+      <div id="oldSheets" class="chips"></div>
+      <div id="oldSum" class="chips"></div>
+      <div id="oldBtns" class="row hide">
+        <button id="btnOldPusat" class="primary">Download hasil (Format Pusat)</button>
+        <button id="btnOldAll" class="ghost">Download hasil (Semua Brand)</button>
+        <label class="small"><input type="checkbox" id="oldOnlyChg" style="display:inline;width:auto"> tampilkan hanya yang berubah / perlu dicek</label>
+      </div>
+      <div class="tablewrap"><table class="plain" id="oldTable"></table></div>
+    </div>
+    <div class="card">
       <h2>Konversi ke Format Pusat</h2>
       <p class="muted small">Sama dengan data asli, tapi semua merek selain Asus, Acer, Lenovo, HP dan MSI ditulis <b>Local Brand</b>. Nama merek asli tetap ada di kolom Remarks.</p>
       <div id="pusatFilter" class="small muted"></div>
@@ -148,6 +162,7 @@
 <script src="els-db.js"></script>
 <script src="core.js"></script>
 <script src="xlsx.js"></script>
+<script src="xlsx-read.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
