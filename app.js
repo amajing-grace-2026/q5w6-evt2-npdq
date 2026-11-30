@@ -1,0 +1,329 @@
+/* app.js - tampilan, simpan lokal (localStorage), export Excel, cek spesifikasi via Gemini (opsional). */
+(function () {
+  'use strict';
+  var KEY_REP = 'so_reports_v1', KEY_SET = 'so_settings_v1', KEY_SPEC = 'so_speccache_v1', KEY_DICT = 'so_typedict_v1';
+  var $ = function (id) { return document.getElementById(id); };
+
+  function load(k, def) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : def; } catch (e) { return def; } }
+  function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { toast('Gagal menyimpan di perangkat: ' + e.message); return false; } }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function toast(msg) { var t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(function () { t.classList.remove('on'); }, 3200); }
+  function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+  function fmtDate(iso) {
+    if (!iso) return '-';
+    var p = iso.split('-'), M = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    return +p[2] + ' ' + M[+p[1] - 1] + ' ' + p[0];
+  }
+
+  var reports = load(KEY_REP, []);
+  var settings = load(KEY_SET, { am: SO.AM_NAME, apiKey: '', model: 'gemini-2.5-flash', lastStore: '' });
+  var specCache = load(KEY_SPEC, {});
+  var typeDict = load(KEY_DICT, {});
+  var draft = null;          // { id, rows, warnings }
+
+  /* ---------- tabs ---------- */
+  $('tabs').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    showTab(b.dataset.tab);
+  });
+  function showTab(name) {
+    document.querySelectorAll('#tabs button').forEach(function (x) { x.classList.toggle('on', x.dataset.tab === name); });
+    document.querySelectorAll('.tab').forEach(function (x) { x.classList.toggle('on', x.id === 'tab-' + name); });
+    if (name === 'data') renderList();
+  }
+
+  /* ---------- store dropdowns ---------- */
+  function storeByCode(c) { return SO.STORES.filter(function (s) { return s.code === c; })[0]; }
+  $('store').innerHTML = '<option value="">— pilih toko —</option>' + SO.STORES.map(function (s) {
+    return '<option value="' + s.code + '">' + esc(s.name) + '</option>';
+  }).join('');
+  $('fStore').innerHTML += SO.STORES.map(function (s) { return '<option value="' + s.code + '">' + esc(s.name) + '</option>'; }).join('');
+  $('storeList').innerHTML = SO.STORES.map(function (s) { return '<tr><td>' + s.code + '</td><td>' + esc(s.name) + '</td><td>' + s.branch + '</td></tr>'; }).join('');
+  $('invHead').innerHTML = SO.INVENTORY_COLS.map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('');
+  function showStoreInfo() {
+    var s = storeByCode($('store').value);
+    $('storeInfo').textContent = s ? 'Store Code ' + s.code + ' · Branch ' + s.branch + ' · AM ' + (settings.am || SO.AM_NAME) : '';
+  }
+  $('store').addEventListener('change', function () { settings.lastStore = this.value; save(KEY_SET, settings); showStoreInfo(); });
+  if (settings.lastStore) $('store').value = settings.lastStore;
+  showStoreInfo();
+
+  /* ---------- proses laporan ---------- */
+  $('btnParse').addEventListener('click', function () {
+    var raw = $('raw').value;
+    if (!raw.trim()) { toast('Tempel dulu teks laporannya'); return; }
+    var p = SO.parseReport(raw), res = SO.toRows(p, typeDict);
+    if (p.date) $('date').value = p.date;
+    else if (!$('date').value) res.warnings.unshift('Tanggal tidak terbaca dari laporan, isi manual di kolom Tanggal.');
+    res.rows.forEach(function (r) { r.id = uid(); var c = specCache[cacheKey(r.src)]; if (c && !r.remarks2) r.remarks2 = c; });
+    var unknown = res.rows.filter(function (r) { return r.needsLookup; });
+    if (unknown.length) res.warnings.push(unknown.length + ' tipe belum diketahui CPU/GPU-nya (' + unknown.map(function (r) { return r.src; }).join(', ') + '). ' +
+      (settings.apiKey ? 'Sedang dicek otomatis via Gemini…' : 'Pilih CPU/GPU-nya manual, nanti diingat otomatis untuk laporan berikutnya.'));
+    draft = { id: draft && draft.id, rows: res.rows, warnings: res.warnings, parsed: p };
+    renderDraft();
+    if (unknown.length && settings.apiKey) checkSpec(unknown, false);
+  });
+  $('btnClear').addEventListener('click', function () {
+    $('raw').value = ''; draft = null; $('result').classList.add('hide'); $('editing').classList.add('hide');
+  });
+
+  function opt(list, val, blank) {
+    var h = blank ? '<option value=""></option>' : '';
+    var has = list.indexOf(val) >= 0;
+    if (val && !has) h += '<option selected>' + esc(val) + '</option>';
+    return h + list.map(function (x) { return '<option' + (x === val ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('');
+  }
+
+  function renderDraft() {
+    $('result').classList.remove('hide');
+    $('warns').innerHTML = draft.warnings.map(function (w) { return '<li>' + esc(w) + '</li>'; }).join('');
+    var p = draft.parsed || { achieve: {} }, qty = draft.rows.reduce(function (a, r) { return a + (Number(r.qty) || 0); }, 0);
+    $('sum').textContent = draft.rows.length + ' baris · ' + qty + ' unit' +
+      (p.achieve && p.achieve.unit != null ? ' · Pencapaian Unit ' + p.achieve.unit : '') + (p.achieve && p.achieve.accy != null ? ' / Accy ' + p.achieve.accy : '');
+    $('noRows').classList.toggle('hide', draft.rows.length > 0);
+    $('rows').innerHTML = draft.rows.map(function (r, i) {
+      var segs = SO.SEGMENTS[r.brand] || [], cg = SO.CPUGPU[r.brand + '|' + r.segment] || [];
+      return '<tr data-i="' + i + '">' +
+        '<td>' + (i + 1) + '</td>' +
+        '<td><select data-f="brand">' + opt(SO.BRANDS, r.brand) + '</select></td>' +
+        '<td><select data-f="segment" class="' + (r.segment ? '' : 'need') + '">' + opt(segs, r.segment, true) + '</select></td>' +
+        '<td><select data-f="cpugpu" class="' + (r.cpugpu ? '' : 'need') + '">' + opt(cg, r.cpugpu, true) + '</select></td>' +
+        '<td class="q"><input type="number" min="0" data-f="qty" value="' + esc(r.qty) + '"></td>' +
+        '<td><textarea rows="3" data-f="remarks" class="' + (r.flag ? 'need' : '') + '">' + esc(r.remarks) + '</textarea>' +
+        (r.note ? '<div class="small muted">' + esc(r.note) + '</div>' : '') + '</td>' +
+        '<td><textarea rows="3" data-f="remarks2" placeholder="' + (r.flag ? 'Spesifikasi kurang lengkap' : 'Spesifikasi lengkap') + '">' + esc(r.remarks2) + '</textarea></td>' +
+        '<td class="acts"><button class="sm gem" data-act="spec" title="Cek spesifikasi via Gemini">Cek spek</button> <button class="sm" data-act="del" title="Hapus baris">✕</button></td>' +
+        '</tr>';
+    }).join('');
+  }
+
+  $('rows').addEventListener('change', function (e) {
+    var el = e.target, tr = el.closest('tr'); if (!tr || !el.dataset.f) return;
+    var r = draft.rows[+tr.dataset.i], f = el.dataset.f;
+    r[f] = f === 'qty' ? Number(el.value) : el.value;
+    if (f === 'brand') { r.segment = ''; r.cpugpu = ''; }
+    if (f === 'segment') {
+      var list = SO.CPUGPU[r.brand + '|' + r.segment] || [];
+      r.cpugpu = SO.pickCpuGpu(r.brand, r.segment, SO.readSpec(r.src || r.remarks)) || (list.length === 1 ? list[0] : '');
+    }
+    if (f === 'remarks') r.flag = /⚠/.test(r.remarks);
+    if (f === 'brand' || f === 'segment' || f === 'cpugpu') renderDraft();
+  });
+  $('rows').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    var i = +b.closest('tr').dataset.i;
+    if (b.dataset.act === 'del') { draft.rows.splice(i, 1); renderDraft(); }
+    if (b.dataset.act === 'spec') checkSpec([draft.rows[i]], true);
+  });
+  $('btnAdd').addEventListener('click', function () {
+    if (!draft) draft = { rows: [], warnings: [] };
+    draft.rows.push({ id: uid(), brand: 'Asus', segment: '', cpugpu: '', qty: 1, remarks: '', remarks2: '', flag: false, src: '' });
+    renderDraft();
+  });
+  $('btnSpecAll').addEventListener('click', function () {
+    var todo = draft.rows.filter(function (r) { return r.model && !r.remarks2 && r.segment !== 'ACCY'; });
+    if (!todo.length) { toast('Semua baris sudah punya Remarks 2'); return; }
+    checkSpec(todo, false);
+  });
+
+  /* ---------- simpan ---------- */
+  $('btnSave').addEventListener('click', function () {
+    if (!draft) { toast('Klik "Proses laporan" dulu'); return; }
+    var st = storeByCode($('store').value), date = $('date').value;
+    if (!st) { toast('Pilih FS Name (toko) dulu'); $('store').focus(); return; }
+    if (!date) { toast('Isi tanggal laporan'); $('date').focus(); return; }
+    var empty = draft.rows.filter(function (r) { return !r.segment || !r.cpugpu || !(r.qty > 0); }).length;
+    if (empty && !confirm(empty + ' baris masih ada Segment / CPU/GPU / Qty yang kosong. Simpan juga?')) return;
+    var dup = reports.filter(function (x) { return x.date === date && x.storeCode === st.code && x.id !== draft.id; })[0];
+    if (dup && !confirm('Sudah ada laporan ' + st.name + ' tanggal ' + fmtDate(date) + '. Ganti dengan yang ini?')) return;
+    if (dup) reports = reports.filter(function (x) { return x !== dup; });
+    learnTypes(draft.rows);
+    var rec = {
+      id: draft.id || uid(), date: date, storeCode: st.code, storeName: st.name, branch: st.branch, am: settings.am || SO.AM_NAME,
+      raw: $('raw').value, savedAt: new Date().toISOString(),
+      rows: draft.rows.map(function (r) { return { brand: r.brand, segment: r.segment, cpugpu: r.cpugpu, qty: Number(r.qty) || 0, remarks: r.remarks, remarks2: r.remarks2 || '', flag: !!r.flag, src: r.src || '' }; })
+    };
+    var i = reports.findIndex(function (x) { return x.id === rec.id; });
+    if (i >= 0) reports[i] = rec; else reports.push(rec);
+    if (!save(KEY_REP, reports)) return;
+    toast('Tersimpan: ' + st.name + ', ' + fmtDate(date) + ' (' + rec.rows.length + ' baris)');
+    draft = null; $('raw').value = ''; $('result').classList.add('hide'); $('editing').classList.add('hide');
+    updateCount();
+  });
+
+  /* ---------- data ---------- */
+  function filtered() {
+    var f = $('fFrom').value, t = $('fTo').value, s = $('fStore').value;
+    return reports.filter(function (r) { return (!f || r.date >= f) && (!t || r.date <= t) && (!s || r.storeCode === s); })
+      .sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : a.storeName < b.storeName ? -1 : 1; });
+  }
+  function updateCount() { $('cnt').textContent = reports.length; }
+  function renderList() {
+    var list = filtered(), rows = 0, units = 0;
+    $('list').innerHTML = list.length ? list.map(function (r) {
+      var q = r.rows.reduce(function (a, x) { return a + x.qty; }, 0); rows += r.rows.length; units += q;
+      return '<div class="report" data-id="' + r.id + '"><div class="head"><b>' + fmtDate(r.date) + '</b><span>' + esc(r.storeName) + '</span>' +
+        '<span class="muted small">' + r.rows.length + ' baris · ' + q + ' unit</span><span class="grow"></span>' +
+        '<button class="sm" data-act="edit">Edit</button><button class="sm danger" data-act="del">Hapus</button></div>' +
+        (r.rows.length ? '<ul>' + r.rows.map(function (x) {
+          return '<li class="' + (x.flag || !x.segment || !x.cpugpu ? 'flag' : '') + '">' + esc(x.brand) + ' · ' + esc(x.segment || '?') + ' · ' + esc(x.cpugpu || '?') + ' · ' + x.qty + ' — ' + esc(x.remarks.split(' | ')[0]) + '</li>';
+        }).join('') + '</ul>' : '<div class="small muted">NO SALE / tidak ada baris</div>') + '</div>';
+    }).join('') : '<p class="muted">Belum ada data' + (reports.length ? ' untuk filter ini' : '') + '.</p>';
+    $('dataSum').textContent = list.length + ' laporan · ' + rows + ' baris · ' + units + ' unit';
+  }
+  ['fFrom', 'fTo', 'fStore'].forEach(function (id) { $(id).addEventListener('change', renderList); });
+  $('list').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    var id = b.closest('.report').dataset.id, r = reports.filter(function (x) { return x.id === id; })[0];
+    if (b.dataset.act === 'del') {
+      if (!confirm('Hapus laporan ' + r.storeName + ' ' + fmtDate(r.date) + '?')) return;
+      reports = reports.filter(function (x) { return x.id !== id; }); save(KEY_REP, reports); updateCount(); renderList();
+    }
+    if (b.dataset.act === 'edit') {
+      $('store').value = r.storeCode; showStoreInfo(); $('date').value = r.date; $('raw').value = r.raw || '';
+      draft = { id: r.id, rows: r.rows.map(function (x) { var y = Object.assign({}, x); y.id = uid(); return y; }), warnings: [], parsed: null };
+      $('editing').classList.remove('hide'); renderDraft(); showTab('input'); window.scrollTo(0, 0);
+    }
+  });
+
+  $('btnExport').addEventListener('click', function () {
+    var list = filtered();
+    if (!list.length) { toast('Tidak ada data untuk diexport'); return; }
+    var blob = XLSXW.build([SO.sellGrid(list), SO.invGrid()]);
+    var ds = list.map(function (r) { return r.date; }).sort(), a = ds[0], b = ds[ds.length - 1];
+    download(blob, 'Daily Sellout ' + (a === b ? a : a + ' sd ' + b) + '.xlsx');
+  });
+  function download(blob, name) {
+    var url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+    toast('Diunduh: ' + name);
+  }
+  $('btnBackup').addEventListener('click', function () {
+    download(new Blob([JSON.stringify({ app: 'sellout-konverter', v: 1, reports: reports, specCache: specCache, typeDict: typeDict }, null, 1)], { type: 'application/json' }),
+      'backup-sellout-' + new Date().toISOString().slice(0, 10) + '.json');
+  });
+  $('fRestore').addEventListener('change', function () {
+    var f = this.files[0]; if (!f) return;
+    f.text().then(function (t) {
+      var j = JSON.parse(t);
+      if (!j || !Array.isArray(j.reports)) throw new Error('bukan file backup aplikasi ini');
+      var ids = {}; reports.forEach(function (r) { ids[r.id] = 1; });
+      var add = j.reports.filter(function (r) { return !ids[r.id]; });
+      reports = reports.concat(add); Object.assign(specCache, j.specCache || {}); Object.assign(typeDict, j.typeDict || {});
+      save(KEY_REP, reports); save(KEY_SPEC, specCache); save(KEY_DICT, typeDict); renderDict(); updateCount(); renderList();
+      toast('Restore: ' + add.length + ' laporan ditambahkan');
+    }).catch(function (e) { toast('Restore gagal: ' + e.message); });
+    this.value = '';
+  });
+  $('btnWipe').addEventListener('click', function () {
+    if (!reports.length) return;
+    if (!confirm('Hapus SEMUA ' + reports.length + ' laporan dari perangkat ini? Tidak bisa dibatalkan. (Saran: Backup dulu)')) return;
+    reports = []; save(KEY_REP, reports); updateCount(); renderList();
+  });
+
+  /* ---------- pengaturan ---------- */
+  $('sAm').value = settings.am || SO.AM_NAME; $('sKey').value = settings.apiKey || ''; $('sModel').value = settings.model || 'gemini-2.5-flash';
+  $('btnSaveSet').addEventListener('click', function () {
+    settings.am = $('sAm').value.trim() || SO.AM_NAME; settings.apiKey = $('sKey').value.trim(); settings.model = $('sModel').value.trim() || 'gemini-2.5-flash';
+    save(KEY_SET, settings); showStoreInfo(); markKey(); $('setMsg').textContent = 'Tersimpan.';
+  });
+
+  /* ---------- kamus tipe (diingat dari isian manual & hasil Gemini) ---------- */
+  function classToCpuText(c) {
+    if (/^i\d$/.test(c)) return 'Intel Core ' + c;
+    if (/^R\d$/.test(c)) return 'AMD Ryzen ' + c.slice(1);
+    return c;   // Celeron, Athlon, Qualcomm
+  }
+  function learnTypes(rows) {
+    var n = 0;
+    rows.forEach(function (r) {
+      if (!r.needsLookup || r.fromDict || !r.cpugpu || r.cpugpu === 'N/A' || !r.model) return;
+      var gpu = /^(RTX)?\d{4}|Radeon|Above/.test(r.cpugpu);
+      typeDict[SO.typeKey(r.brandRaw || r.brand, r.model)] = {
+        model: (r.brandRaw || r.brand) + ' ' + SO.typeName(r.model), segment: r.segment,
+        gpuType: gpu ? 'dedicated' : 'integrated', gpuText: gpu ? (r.cpugpu === 'Radeon' ? 'Radeon' : 'RTX ' + r.cpugpu.replace(/^RTX/, '').replace(' & Above', '')) : '',
+        cpuText: gpu ? '' : classToCpuText(r.cpugpu), spec: r.remarks2 || '', source: 'input manual', at: new Date().toISOString().slice(0, 10)
+      };
+      n++;
+    });
+    if (n) { save(KEY_DICT, typeDict); renderDict(); }
+  }
+  function renderDict() {
+    var keys = Object.keys(typeDict).sort();
+    $('dictList').innerHTML = keys.length ? keys.map(function (k) {
+      var d = typeDict[k];
+      return '<tr><td>' + esc(d.model) + '</td><td>' + esc(d.gpuType === 'dedicated' ? 'GPU ' + d.gpuText : 'CPU ' + d.cpuText) + '</td><td>' + esc(d.source) +
+        '</td><td><button class="sm danger" data-k="' + esc(k) + '">Hapus</button></td></tr>';
+    }).join('') : '<tr><td colspan="4" class="muted">Belum ada. Tipe yang kamu isi CPU/GPU-nya manual atau dicek Gemini akan tersimpan di sini.</td></tr>';
+  }
+  $('dictList').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    delete typeDict[b.dataset.k]; save(KEY_DICT, typeDict); renderDict();
+  });
+  renderDict();
+
+  /* ---------- cek spesifikasi (Gemini + Google Search) ---------- */
+  function cacheKey(s) { return String(s || '').toUpperCase().replace(/\s+/g, ' ').trim(); }
+  function checkSpec(rows, single) {
+    if (!settings.apiKey) { toast('Isi Gemini API key di Pengaturan dulu'); showTab('set'); return; }
+    var btn = $('btnSpecAll'); btn.disabled = true;
+    var i = 0, ok = 0;
+    (function next() {
+      if (i >= rows.length) { btn.disabled = false; btn.textContent = 'Cek spesifikasi (Gemini)'; renderDraft(); toast('Cek spesifikasi selesai: ' + ok + '/' + rows.length); return; }
+      var r = rows[i++];
+      btn.textContent = 'Mengecek ' + i + '/' + rows.length + '…';
+      if (r.flag && single && !confirm('Remarks baris ini bertanda spesifikasi kurang lengkap. Tetap coba cek?')) { next(); return; }
+      askGemini(r).then(function (res) {
+        ok++;
+        if (!res.found) { r.remarks2 = 'AI: TIDAK DITEMUKAN - ' + (res.reason || 'tipe tidak bisa dipastikan'); return; }
+        var info = {
+          model: res.model || r.src, cpuText: res.cpu || '', gpuType: /dedicated/i.test(res.gpu_type) ? 'dedicated' : 'integrated', gpuText: res.gpu || '',
+          spec: 'AI: ' + [res.model, res.cpu, res.ram && 'RAM ' + res.ram, res.storage && 'SSD ' + res.storage,
+            'GPU ' + (/dedicated/i.test(res.gpu_type) ? 'dedicated ' : 'integrated ') + (res.gpu || ''), res.display, res.source && 'Sumber: ' + res.source].filter(Boolean).join(' | '),
+          source: 'Gemini' + (res.source ? ' (' + res.source + ')' : ''), at: new Date().toISOString().slice(0, 10)
+        };
+        specCache[cacheKey(r.src)] = info.spec; save(KEY_SPEC, specCache);
+        if (r.needsLookup && r.model) {
+          // tipe tanpa spesifikasi: simpan ke kamus lalu hitung ulang barisnya
+          typeDict[SO.typeKey(r.brandRaw, r.model)] = info; save(KEY_DICT, typeDict); renderDict();
+          var nr = SO.makeRow(r.brandRaw, r.model, r.qty, typeDict);
+          ['segment', 'cpugpu', 'remarks', 'remarks2', 'flag', 'full', 'fromDict'].forEach(function (k) { r[k] = nr[k]; });
+          if (!r.cpugpu) r.note = 'Hasil cek: ' + (info.gpuType === 'dedicated' ? 'GPU ' + info.gpuText : 'CPU ' + info.cpuText) + ' tidak ada di daftar CPU/GPU, pilih manual';
+        } else {
+          r.remarks2 = info.spec;
+          if (!r.cpugpu) SO.applyInfo(r, info);
+        }
+      }).catch(function (e) { r.remarks2 = r.remarks2 || ''; toast('Gagal: ' + e.message); }).then(function () { renderDraft(); next(); });
+    })();
+  }
+  function askGemini(r) {
+    var prompt = 'Kamu membantu merapikan data penjualan laptop di Indonesia.\n' +
+      'Teks dari laporan toko: "' + (r.src || r.remarks.split(' | ')[0]) + '" (brand: ' + r.brand + ').\n' +
+      'Cari di internet spesifikasi resmi tipe ini, terutama prosesornya dan apakah GPU-nya integrated atau dedicated. JANGAN MENGARANG.\n' +
+      'Jawab HANYA satu objek JSON, tanpa teks lain, dengan kunci:\n' +
+      '{"found": true/false, "reason": "alasan jika tidak ketemu / varian yang mungkin", "model": "nama model lengkap", "cpu": "prosesor, mis. Intel Core i3-1315U", ' +
+      '"gpu_type": "integrated" atau "dedicated", "gpu": "nama GPU, mis. NVIDIA GeForce RTX 3050 atau Intel UHD Graphics", "ram": "mis. 8GB", "storage": "mis. 512GB", "display": "mis. 14\\" FHD IPS", "source": "domain sumber"}\n' +
+      'Jika teks tidak cukup untuk memastikan satu model yang spesifik (atau tipe punya beberapa varian prosesor berbeda), isi "found": false.';
+    var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(settings.model || 'gemini-2.5-flash') + ':generateContent';
+    return fetch(url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': settings.apiKey },
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], tools: [{ google_search: {} }], generationConfig: { temperature: 0 } })
+    }).then(function (res) {
+      return res.json().then(function (j) {
+        if (!res.ok) throw new Error((j.error && j.error.message) || ('HTTP ' + res.status));
+        var c = j.candidates && j.candidates[0], parts = (c && c.content && c.content.parts) || [];
+        var txt = parts.map(function (p) { return p.text || ''; }).join(' ').replace(/\s+/g, ' ').trim();
+        var js = txt.match(/\{[\s\S]*\}/);
+        if (!js) throw new Error('jawaban Gemini bukan JSON');
+        return JSON.parse(js[0]);
+      });
+    });
+  }
+
+  function markKey() { document.body.classList.toggle('nokey', !settings.apiKey); }   // tombol Gemini hanya muncul jika ada API key
+  markKey();
+  updateCount();
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(function () {});
+  window.SELLOUT_APP = { get reports() { return reports; }, get draft() { return draft; } };   // pengait tes
+})();
