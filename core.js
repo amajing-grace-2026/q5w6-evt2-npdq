@@ -888,10 +888,86 @@
     out.accessory = accInv + accSo;
     return out;
   }
+  /* ---------- gabung per procesor (CPU/GPU): 1 baris per CPU/GPU, qty dijumlah ---------- */
+  var CPU_ORDER = ['Celeron', 'Athlon', 'i3', 'R3', 'i5', 'R5', 'i7', 'R7', 'i9', 'R9', 'Qualcomm'];
+  function cpuRank(v) {
+    var i = CPU_ORDER.indexOf(v);
+    if (i >= 0) return i;
+    var n = parseInt(String(v).replace(/^\D+/, ''), 10);   // GPU: 2050, 3050, 4050, 5070Ti … diurutkan menurut angka
+    return v ? 100 + (isFinite(n) ? n / 10000 : 0.99) + (/ti$/i.test(v) ? 0.00001 : 0) : 9999;
+  }
+  function sortGroups(list) { return list.sort(function (a, b) { return cpuRank(a.cpu) - cpuRank(b.cpu); }); }
+  var LABEL_UNKNOWN = '(belum diketahui)';
+
+  // Rapikan: kolom angka dijumlah (kecuali kolom minggu/tahun), kolom teks diganti jumlah & daftar SKU
+  function invRapikanGroup(res) {
+    var n = res.header.length, cpuCol = n - 1, skuCol = n - 2, src = res.header.slice(0, n - 2);
+    var isPeriod = function (h) { return /week|minggu|tahun|year|bulan|month|periode|wk/i.test(String(h)); };
+    var numCols = [], perCols = [];
+    src.forEach(function (h, i) {
+      var vals = res.rows.map(function (r) { return r.cells[i]; }).filter(function (v) { return v !== '' && v != null; });
+      if (!vals.length || !vals.every(function (v) { return typeof v === 'number' || /^-?\d+(\.\d+)?$/.test(String(v)); })) return;
+      if (isPeriod(h)) perCols.push(i); else numCols.push(i);
+    });
+    var g = {};
+    res.rows.forEach(function (r) {
+      var k = r.cells[cpuCol] || LABEL_UNKNOWN;
+      if (!g[k]) g[k] = { cpu: k, sums: numCols.map(function () { return 0; }), per: perCols.map(function () { return []; }), skus: [], n: 0 };
+      var x = g[k];
+      numCols.forEach(function (c, j) { x.sums[j] += Number(r.cells[c]) || 0; });
+      perCols.forEach(function (c, j) { var v = r.cells[c]; if (v !== '' && v != null && x.per[j].indexOf(v) < 0) x.per[j].push(v); });
+      var s = r.cells[skuCol] || String(r.cells[0] || '');
+      if (s && x.skus.indexOf(s) < 0) x.skus.push(s);
+      x.n++;
+    });
+    return {
+      header: ['CPU/GPU'].concat(numCols.map(function (c) { return src[c]; }), perCols.map(function (c) { return src[c]; }), ['Jumlah SKU', 'Daftar SKU']),
+      rows: sortGroups(Object.keys(g).map(function (k) { return g[k]; })).map(function (x) {
+        return { cpu: x.cpu, flag: x.cpu === LABEL_UNKNOWN, cells: [x.cpu].concat(x.sums, x.per.map(function (p) { return p.join(', '); }), [x.skus.length, x.skus.join(', ')]) };
+      }),
+      numHeaders: numCols.map(function (c) { return src[c]; })
+    };
+  }
+  // Hitungkan: stok, sellout, stok akhir dijumlah per CPU/GPU
+  function invHitungGroup(res) {
+    var g = {};
+    res.rows.forEach(function (r) {
+      var k = r.cpugpu || LABEL_UNKNOWN;
+      if (!g[k]) g[k] = { cpu: k, stock: 0, sold: 0, end: 0, skus: [], extra: 0 };
+      var x = g[k];
+      x.stock += r.stock; x.sold += r.sold; x.end += r.end;
+      var s = r.sku || r.model;
+      if (s && x.skus.indexOf(s) < 0) x.skus.push(s);
+      if (r.extra) x.extra++;
+    });
+    return sortGroups(Object.keys(g).map(function (k) { return g[k]; })).map(function (x) {
+      var notes = [];
+      if (x.extra) notes.push(x.extra + ' SKU terjual tanpa stok minggu lalu');
+      if (x.end < 0) notes.push('stok akhir minus');
+      if (x.cpu === LABEL_UNKNOWN) notes.push('CPU/GPU belum diketahui, cek sheet Detail');
+      return { cpu: x.cpu, stock: x.stock, sold: x.sold, end: x.end, n: x.skus.length, skus: x.skus.join(', '), note: notes.join('; '), flag: x.end < 0 || x.cpu === LABEL_UNKNOWN };
+    });
+  }
+  function invRapikanGroupGrid(gr) {
+    var rows = [gr.header.map(function (h) { return { v: h, s: 'h' }; })];
+    gr.rows.forEach(function (r) { rows.push(r.cells.map(function (v, i) { return r.flag && i === 0 ? { v: v, s: 'flag' } : v; })); });
+    var tot = ['TOTAL'].concat(gr.numHeaders.map(function (h, j) { return gr.rows.reduce(function (a, r) { return a + r.cells[1 + j]; }, 0); }));
+    rows.push(tot.map(function (v) { return { v: v, s: 'b' }; }));
+    return { name: 'Per Procesor', rows: rows, freeze: 1, widths: gr.header.map(function (h, i) { return i === gr.header.length - 1 ? 80 : 14; }) };
+  }
+  function invHitungGroupGrid(gr) {
+    var H = ['CPU/GPU', 'Stok Minggu Lalu', 'Sellout Minggu Lalu', 'Stok Akhir', 'Jumlah SKU', 'Keterangan', 'Daftar SKU'];
+    var rows = [H.map(function (h) { return { v: h, s: 'h' }; })];
+    gr.forEach(function (r) { rows.push([r.flag ? { v: r.cpu, s: 'flag' } : r.cpu, r.stock, r.sold, r.flag ? { v: r.end, s: 'flag' } : r.end, r.n, r.note, r.skus]); });
+    var t = function (k) { return gr.reduce(function (a, r) { return a + r[k]; }, 0); };
+    rows.push(['TOTAL', t('stock'), t('sold'), t('end'), t('n')].map(function (v) { return { v: v, s: 'b' }; }));
+    return { name: 'Per Procesor', rows: rows, freeze: 1, widths: [14, 16, 18, 12, 11, 34, 80] };
+  }
+
   function invRapikanGrid(res) {
     var rows = [res.header.map(function (h) { return { v: h, s: 'h' }; })];
     res.rows.forEach(function (r) { rows.push(r.cells.map(function (v, i) { return r.flag && i >= r.cells.length - 2 ? { v: v === '' ? '-' : v, s: 'flag' } : v; })); });
-    return { name: 'Inventory Rapi', rows: rows, freeze: 1, autoFilter: true, widths: res.header.map(function (h, i) { return i === 0 ? 40 : i >= res.header.length - 2 ? 22 : 14; }) };
+    return { name: 'Detail per SKU', rows: rows, freeze: 1, autoFilter: true, widths: res.header.map(function (h, i) { return i === 0 ? 40 : i >= res.header.length - 2 ? 22 : 14; }) };
   }
   function invHitungGrid(res) {
     var H = ['Model_Name', 'Asus SKU', 'CPU/GPU', 'Stok Minggu Lalu', 'Sellout Minggu Lalu', 'Stok Akhir', 'Keterangan'];
@@ -900,7 +976,7 @@
       var f = function (v) { return r.flag ? { v: v, s: 'flag' } : v; };
       rows.push([r.model, r.sku, r.cpugpu, r.stock, r.sold, f(r.end), r.note]);
     });
-    return { name: 'Stok Akhir', rows: rows, freeze: 1, autoFilter: true, widths: [44, 24, 10, 14, 16, 11, 30] };
+    return { name: 'Detail per SKU', rows: rows, freeze: 1, autoFilter: true, widths: [44, 24, 10, 14, 16, 11, 30] };
   }
 
   // baris hasil konversi -> bentuk "laporan" agar bisa dipakai sellGrid
@@ -915,7 +991,8 @@
     buildRemarks: buildRemarks, makeRow: makeRow, TYPE_SEED: TYPE_SEED, findType: findType, elsMatch: elsMatch, asusMatch: asusMatch, typeKey: typeKey, typeName: typeName, applyInfo: applyInfo, parseReport: parseReport, toRows: toRows,
     excelSerial: excelSerial, sellGrid: sellGrid, invGrid: invGrid,
     findHeader: findHeader, resolveStore: resolveStore, convertSellRow: convertSellRow, convertInvRow: convertInvRow, convertWorkbook: convertWorkbook, asReports: asReports,
-    skuOf: skuOf, invCpuGpu: invCpuGpu, findTable: findTable, invRapikan: invRapikan, invHitung: invHitung, invRapikanGrid: invRapikanGrid, invHitungGrid: invHitungGrid
+    skuOf: skuOf, invCpuGpu: invCpuGpu, findTable: findTable, invRapikan: invRapikan, invHitung: invHitung, invRapikanGrid: invRapikanGrid, invHitungGrid: invHitungGrid,
+    invRapikanGroup: invRapikanGroup, invHitungGroup: invHitungGroup, invRapikanGroupGrid: invRapikanGroupGrid, invHitungGroupGrid: invHitungGroupGrid
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = global.SO;
 })(typeof window !== 'undefined' ? window : globalThis);

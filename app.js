@@ -301,9 +301,10 @@
     readAny(f).then(function (sheets) {
       var res = SO.invRapikan(sheets);
       if (!res) throw new Error('tidak ketemu kolom tipe (Model_Name / Nama Produk / Type)');
-      rp = { file: baseName(f), res: res };
+      rp = { file: baseName(f), res: res, group: SO.invRapikanGroup(res) };
+      renderGroup('rp', rp.group.header, rp.group.rows.map(function (r) { return { cells: r.cells, flag: r.flag }; }), rp.group.numHeaders.length);
       $('rpInfo').textContent = f.name + ' · sheet ' + res.sheet;
-      $('rpSum').innerHTML = '<span class="chip">Baris: <b>' + res.rows.length + '</b></span><span class="chip' + (res.flagged ? ' need' : '') + '">Perlu dicek: <b>' + res.flagged + '</b></span>' + (res.accessory ? '<span class="chip">Aksesori dibuang: <b>' + res.accessory + '</b></span>' : '');
+      $('rpSum').innerHTML = '<span class="chip">Procesor: <b>' + rp.group.rows.length + '</b> baris</span><span class="chip">SKU: <b>' + res.rows.length + '</b></span><span class="chip' + (res.flagged ? ' need' : '') + '">Perlu dicek: <b>' + res.flagged + '</b></span>' + (res.accessory ? '<span class="chip">Aksesori dibuang: <b>' + res.accessory + '</b></span>' : '');
       $('rpBtns').classList.remove('hide');
       var n = res.header.length;
       $('rpTable').innerHTML = '<thead><tr>' + res.header.map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('') + '<th>Catatan</th></tr></thead><tbody>' +
@@ -311,9 +312,24 @@
           return '<tr class="' + (r.flag ? 'need' : '') + '">' + r.cells.map(function (v, i) { return '<td' + (i >= n - 2 ? ' style="font-weight:600"' : '') + '>' + esc(v) + '</td>'; }).join('') +
             '<td class="small muted">' + esc(r.notes.join('; ')) + '</td></tr>';
         }).join('') + '</tbody>';
-    }).catch(function (e) { rp = null; $('rpBtns').classList.add('hide'); $('rpSum').innerHTML = ''; $('rpTable').innerHTML = ''; $('rpInfo').textContent = 'Gagal: ' + e.message; });
+    }).catch(function (e) { rp = null; renderGroup('rp'); $('rpBtns').classList.add('hide'); $('rpSum').innerHTML = ''; $('rpTable').innerHTML = ''; $('rpInfo').textContent = 'Gagal: ' + e.message; });
   });
-  $('btnRp').addEventListener('click', function () { if (rp) download(XLSXW.build([SO.invRapikanGrid(rp.res)]), rp.file + ' - Rapi.xlsx'); });
+  $('btnRp').addEventListener('click', function () { if (rp) download(XLSXW.build([SO.invRapikanGroupGrid(rp.group), SO.invRapikanGrid(rp.res)]), rp.file + ' - Rapi.xlsx'); });
+
+  // tabel ringkas per procesor (kolom angka rata kanan, baris TOTAL di bawah)
+  function renderGroup(p, header, rows, nNum) {
+    var show = !!header;
+    $(p + 'GTitle').classList.toggle('hide', !show); $(p + 'Det').classList.toggle('hide', !show);
+    if (!show) { $(p + 'Group').innerHTML = ''; return; }
+    var isNum = function (i) { return i >= 1 && i <= nNum; };
+    var tot = header.map(function (h, i) { return i === 0 ? 'TOTAL' : isNum(i) ? rows.reduce(function (a, r) { return a + (Number(r.cells[i]) || 0); }, 0) : ''; });
+    $(p + 'Group').innerHTML = '<thead><tr>' + header.map(function (h, i) { return '<th' + (isNum(i) ? ' class="num"' : '') + '>' + esc(h) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      rows.map(function (r) {
+        return '<tr class="' + (r.flag ? 'need' : '') + '">' + r.cells.map(function (v, i) {
+          return '<td' + (isNum(i) ? ' class="num"' : i === r.cells.length - 1 ? ' class="small muted"' : '') + '>' + (i === 0 ? '<b>' + esc(v) + '</b>' : esc(v)) + '</td>';
+        }).join('') + '</tr>';
+      }).join('') + '<tr>' + tot.map(function (v, i) { return '<td' + (isNum(i) ? ' class="num"' : '') + '><b>' + esc(v) + '</b></td>'; }).join('') + '</tr></tbody>';
+  }
 
   var hi = { inv: null, so: null };
   ['hiInv', 'hiSo'].forEach(function (id) {
@@ -331,20 +347,23 @@
     if (!hi.inv || !hi.so) { $('hiInfo').textContent = 'Upload ' + (!hi.inv ? 'file inventory minggu lalu' : 'file sellout minggu lalu') + '.'; return; }
     var res = SO.invHitung(hi.inv.sheets, hi.so.sheets);
     hi.res = res;
-    if (res.error) { $('hiInfo').textContent = res.error; $('hiBtns').classList.add('hide'); $('hiSum').innerHTML = ''; $('hiTable').innerHTML = ''; return; }
+    if (res.error) { renderGroup('hi'); $('hiInfo').textContent = res.error; $('hiBtns').classList.add('hide'); $('hiSum').innerHTML = ''; $('hiTable').innerHTML = ''; return; }
     var t = function (k) { return res.rows.reduce(function (a, x) { return a + x[k]; }, 0); };
     $('hiInfo').textContent = 'Inventory: ' + hi.inv.file + ' (sheet ' + res.invSheet + ') · Sellout: ' + hi.so.file + ' (sheet ' + res.soSheet + ')';
     $('hiSum').innerHTML = '<span class="chip">Stok minggu lalu: <b>' + t('stock') + '</b></span><span class="chip">Sellout: <b>' + t('sold') + '</b></span><span class="chip">Stok akhir: <b>' + t('end') + '</b></span>' +
       (res.extra ? '<span class="chip need">Sellout tanpa stok: <b>' + res.extra + '</b></span>' : '') + (res.negative ? '<span class="chip need">Stok minus: <b>' + res.negative + '</b></span>' : '') +
       (res.accessory ? '<span class="chip">Aksesori dibuang: <b>' + res.accessory + '</b></span>' : '');
     $('hiBtns').classList.remove('hide');
+    hi.group = SO.invHitungGroup(res);
+    renderGroup('hi', ['CPU/GPU', 'Stok mg lalu', 'Sellout', 'Stok akhir', 'Jumlah SKU', 'Keterangan'],
+      hi.group.map(function (g) { return { cells: [g.cpu, g.stock, g.sold, g.end, g.n, g.note], flag: g.flag }; }), 4);
     $('hiTable').innerHTML = '<thead><tr><th>Model_Name</th><th>Asus SKU</th><th>CPU/GPU</th><th class="num">Stok mg lalu</th><th class="num">Sellout</th><th class="num">Stok akhir</th><th>Keterangan</th></tr></thead><tbody>' +
       res.rows.map(function (r) {
         return '<tr class="' + (r.flag ? 'need' : '') + '"><td>' + esc(r.model) + '</td><td>' + esc(r.sku) + '</td><td>' + esc(r.cpugpu) + '</td><td class="num">' + r.stock + '</td><td class="num">' + (r.sold || '') +
           '</td><td class="num"><b>' + r.end + '</b></td><td class="small muted">' + esc(r.note) + '</td></tr>';
       }).join('') + '</tbody>';
   }
-  $('btnHi').addEventListener('click', function () { if (hi.res && !hi.res.error) download(XLSXW.build([SO.invHitungGrid(hi.res)]), hi.inv.file + ' - Stok Akhir.xlsx'); });
+  $('btnHi').addEventListener('click', function () { if (hi.res && !hi.res.error) download(XLSXW.build([SO.invHitungGroupGrid(hi.group), SO.invHitungGrid(hi.res)]), hi.inv.file + ' - Stok Akhir.xlsx'); });
 
   /* ---------- tab Format Pusat ---------- */
   function renderPusat() {
@@ -491,6 +510,33 @@
       });
     });
   }
+
+  /* ---------- tarik & lepas file ke semua tombol upload (klik pilih file tetap bisa) ---------- */
+  function okType(file, accept) {
+    if (!accept) return true;
+    var name = file.name.toLowerCase();
+    return accept.split(',').some(function (a) { a = a.trim().toLowerCase(); return a.charAt(0) === '.' ? name.slice(-a.length) === a : file.type === a; });
+  }
+  document.querySelectorAll('label.filebtn').forEach(function (lbl) {
+    var input = lbl.querySelector('input[type=file]'), depth = 0;
+    if (!input) return;
+    lbl.addEventListener('dragenter', function (e) { e.preventDefault(); depth++; lbl.classList.add('dragover'); });
+    lbl.addEventListener('dragover', function (e) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+    lbl.addEventListener('dragleave', function () { if (--depth <= 0) { depth = 0; lbl.classList.remove('dragover'); } });
+    lbl.addEventListener('drop', function (e) {
+      e.preventDefault(); e.stopPropagation(); depth = 0; lbl.classList.remove('dragover');
+      var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (!f) return;
+      if (!okType(f, input.getAttribute('accept'))) { toast('File harus ' + input.getAttribute('accept').split(',').filter(function (a) { return a.charAt(0) === '.'; }).join(' / ')); return; }
+      if (e.dataTransfer.files.length > 1) toast('Hanya file pertama yang dipakai: ' + f.name);
+      var dt = new DataTransfer(); dt.items.add(f);
+      input.files = dt.files;
+      input.dispatchEvent(new Event('change'));
+    });
+  });
+  // file yang dilepas di luar kotak upload jangan sampai dibuka browser (data di halaman bisa hilang)
+  window.addEventListener('dragover', function (e) { e.preventDefault(); });
+  window.addEventListener('drop', function (e) { e.preventDefault(); });
 
   function markKey() { document.body.classList.toggle('nokey', !settings.apiKey); }   // tombol Gemini hanya muncul jika ada API key
   markKey();

@@ -77,3 +77,11 @@ table.edit select { min-width: 118px; }
 .sub { display: none; } .sub.on { display: block; }
 table.plain tr.need td { background: var(--warn); }
 .num { text-align: right; }
+/* area tarik & lepas file (tetap bisa diklik untuk pilih file) */
+.filebtn.drop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 92px; margin: 4px 0 8px; padding: 14px;
+  border: 2px dashed var(--line); border-radius: 10px; background: var(--bg); text-align: center; cursor: pointer; transition: border-color .15s, background .15s; }
+.filebtn.drop:hover { border-color: var(--pri); }
+.filebtn.drop .dz-t { font-weight: 600; color: var(--ink); }
+.filebtn.drop .dz-s { color: var(--muted); font-size: 12.5px; }
+.filebtn.dragover { border-color: var(--pri) !important; border-style: solid !important; background: color-mix(in srgb, var(--pri) 12%, var(--card)) !important; }
+@media (min-width: 640px) { .grid2.even { grid-template-columns: 1fr 1fr; } }
