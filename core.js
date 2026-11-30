@@ -284,7 +284,8 @@
     if (/\bTUF\b/.test(t)) return { seg: 'TUF' };
     if (/PRO\s?ART/.test(t) || (/CREATOR/.test(t) && /^(H\d{4}|PX|PZ|P\d)/.test(it[0]))) return { seg: 'Pro Art' };
     if (/ZENBOOK/.test(t)) return { seg: 'Zenbook' };
-    if (/VIVOBOOK PRO|ASUS GAMING|CREATOR/.test(t)) return { seg: '', note: 'seri "' + it[1] + '" tidak ada di daftar segmen, pilih manual' };
+    if (/ASUS GAMING|GAMING V16|GAMING K16|^[VK]\d{4}/.test(t)) return { seg: 'Vivobook', note: 'ASUS Gaming V16/K16 dimasukkan ke Vivobook (sesuai data lama)' };
+    if (/VIVOBOOK PRO|CREATOR/.test(t)) return { seg: '', note: 'seri "' + it[1] + '" tidak ada di daftar segmen, pilih manual' };
     if (/VIVOBOOK\s?S(\s|\d|$)/.test(t)) return { seg: 'Vivobook S' };
     var g = guessSegment('Asus', it[0] + ' ' + it[1], {});
     return g ? { seg: g } : { seg: '', note: 'seri "' + it[1] + '" belum dikenali, pilih segmen manual' };
@@ -788,22 +789,31 @@
   }
 
   var INV_HDR = {
-    model: ['model_name', 'model name', 'model', 'type', 'tipe', 'nama produk', 'nama barang', 'product', 'produk', 'item', 'asus sku', 'sku', 'part number'],
-    sku: ['asus sku'],
+    // kolom kode SKU (diutamakan untuk mencari tipe), lalu kolom nama/deskripsi, lalu varian
+    sku: ['asus sku', 'code', 'kode', 'sku', 'part number', 'kode barang', 'item code', 'product code'],
+    model: ['model_name', 'model name', 'model', 'type', 'tipe', 'nama produk', 'nama barang', 'product', 'produk', 'product name', 'item', 'description', 'deskripsi'],
+    variant: ['variant', 'varian'],
     so: ['sell_out', 'sell out', 'sellout', 'quantity', 'qty', 'jumlah', 'sellout qty', 'qty terjual'],
-    inv: ['final_inventory', 'final inventory', 'qty stok', 'stok', 'stock', 'inventory', 'qty', 'on hand', 'inventory qty (on hand)']
+    inv: ['final_inventory', 'final inventory', 'onhand', 'on hand', 'on_hand', 'qty on hand', 'qty stok', 'stok', 'stock', 'inventory', 'qty', 'inventory qty (on hand)']
   };
+  // teks tipe 1 baris: kode SKU + nama + varian (kode diutamakan, nama membantu baca CPU/GPU)
+  function rowText(row, col) {
+    return [col.sku, col.model, col.variant].filter(function (c, i, a) { return c != null && a.indexOf(c) === i; })
+      .map(function (c) { return row[c] == null ? '' : String(row[c]).trim(); }).filter(Boolean).join(' ');
+  }
   // cari tabel yang punya kolom tipe; kind 'inv' cari kolom stok, 'so' cari kolom sellout
   function findTable(sheets, kind) {
     var best = null;
     (sheets || []).forEach(function (sh) {
       for (var i = 0; i < Math.min(sh.rows.length, 15); i++) {
-        var col = {}, cells = sh.rows[i] || [];
+        var col = {}, cells = sh.rows[i] || [], skuRank = 99, modelRank = 99;
         cells.forEach(function (c, ci) {
           var h = hnorm(c);
           if (!h) return;
-          if (col.sku == null && INV_HDR.sku.indexOf(h) >= 0) col.sku = ci;
-          else if (col.model == null && INV_HDR.model.indexOf(h) >= 0) col.model = ci;
+          var rs = INV_HDR.sku.indexOf(h), rm = INV_HDR.model.indexOf(h);
+          if (rs >= 0 && rs < skuRank) { col.sku = ci; skuRank = rs; }
+          else if (rm >= 0 && rm < modelRank) { col.model = ci; modelRank = rm; }
+          if (col.variant == null && INV_HDR.variant.indexOf(h) >= 0) col.variant = ci;
           if (col.inv == null && INV_HDR.inv.indexOf(h) >= 0 && h !== 'qty') col.inv = ci;
           if (col.so == null && INV_HDR.so.indexOf(h) >= 0 && h !== 'qty') col.so = ci;
           if (h === 'qty') col.qty = ci;
@@ -836,8 +846,8 @@
     }
     var out = { header: keep.map(function (c) { return hdr[c] == null ? '' : hdr[c]; }).concat(['Asus SKU', 'CPU/GPU']), rows: [], sheet: t.sheet.name, flagged: 0, accessory: 0 };
     for (var r = t.row + 1; r < rows.length; r++) {
-      var row = rows[r] || [], text = row[t.col.model];
-      if (text == null || String(text).trim() === '') continue;
+      var row = rows[r] || [], text = rowText(row, t.col);
+      if (!text) continue;
       var s = skuOf(text);
       if (isAccessory(text, s.items)) { out.accessory++; continue; }
       var cg = invCpuGpu(text, s.items), notes = [s.note, cg.note].filter(Boolean);
@@ -888,7 +898,108 @@
     out.accessory = accInv + accSo;
     return out;
   }
+  /* ---------- Hitungkan format pusat: Segment + CPU/GPU, stok - sellout ---------- */
+  // 1 tipe ASUS -> Segment & CPU/GPU menurut daftar pusat
+  function asusSegCg(text) {
+    var s = skuOf(text), seg = '', cg = '', note = s.note || '';
+    if (isAccessory(text, s.items)) return { acc: true };
+    if (s.items && s.items.length) {
+      var calcs = s.items.map(asusCalc), segs = uniq(calcs.map(function (c) { return c.seg; })), cgs = uniq(calcs.map(function (c) { return c.cg; }));
+      if (segs.length === 1 && calcs.every(function (c) { return c.seg; })) seg = segs[0];
+      if (seg && cgs.length === 1 && calcs.every(function (c) { return c.cg; })) cg = cgs[0];
+    }
+    if (!seg) seg = guessSegment('Asus', text, readSpec(text));
+    if (seg === 'ACCY') return { acc: true };
+    if (seg && !cg) cg = pickCpuGpu('Asus', seg, readSpec(text));
+    if (seg && !cg) {   // GPU/CPU di luar daftar (mis. TUF RTX 4060) tetap ditulis supaya tidak hilang
+      var raw = invCpuGpu(text, s.items).v;
+      if (raw) { cg = raw; note = (note ? note + '; ' : '') + raw + ' tidak ada di daftar CPU/GPU ' + seg; }
+    }
+    return { sku: s.sku, seg: seg, cg: cg, note: note };
+  }
+  function groupAdd(g, seg, cg, qty, sku, note) {
+    var k = (seg || '') + '|' + (cg || '');
+    if (!g[k]) g[k] = { seg: seg || '', cg: cg || '', qty: 0, skus: [], notes: [] };
+    g[k].qty += qty;
+    if (sku && g[k].skus.indexOf(sku) < 0) g[k].skus.push(sku);
+    if (note && g[k].notes.indexOf(note) < 0) g[k].notes.push(note);
+  }
+  function pusatTable(sheets, kind) {
+    var hit = null;
+    (sheets || []).some(function (sh) {
+      var h = findHeader(sh.rows);
+      if (h && h.kind === kind && h.col.seg != null && h.col.cg != null) { hit = { sheet: sh, h: h }; return true; }
+      return false;
+    });
+    return hit;
+  }
+  function loadGroups(sheets, kind, store) {
+    var g = {}, info = { rows: 0, acc: 0, nonAsus: 0, sheet: '', format: '', stores: {}, otherStore: 0 };
+    var p = pusatTable(sheets, kind === 'inv' ? 'inventory' : 'sellout');
+    if (p) {   // file sudah format pusat (punya kolom Segment & CPU/GPU)
+      info.sheet = p.sheet.name; info.format = 'format pusat';
+      var c = p.h.col;
+      for (var i = p.h.row + 1; i < p.sheet.rows.length; i++) {
+        var r = p.sheet.rows[i] || [], o = {};
+        Object.keys(c).forEach(function (k) { o[k] = r[c[k]]; });
+        if (o.seg == null && o.qty == null && o.inv == null) continue;
+        if (o.status && /tolak|reject|batal|cancel/i.test(o.status)) continue;
+        var x = kind === 'inv' ? convertInvRow(o) : convertSellRow(o, {});
+        if (x.storeCode) info.stores[x.storeCode] = (info.stores[x.storeCode] || 0) + 1;
+        if (store && x.storeCode !== store) { info.otherStore++; continue; }
+        if (kind === 'so' && pusatBrand(x.brand) !== 'Asus') { info.nonAsus++; continue; }
+        if (x.segment === 'ACCY') { info.acc++; continue; }
+        info.rows++;
+        groupAdd(g, x.segment, x.cpugpu, Number(x.qty) || 0, String(o.tipe || ''), x.flag ? 'cek: ' + x.notes.join(', ') : '');
+      }
+      return { groups: g, info: info };
+    }
+    var t = findTable(sheets, kind);
+    if (!t) return null;
+    info.sheet = t.sheet.name; info.format = 'per tipe';
+    for (var j = t.row + 1; j < t.sheet.rows.length; j++) {
+      var row = t.sheet.rows[j] || [], text = rowText(row, t.col);
+      if (!text) continue;
+      var q = Number(row[kind === 'inv' ? t.col.inv : t.col.so]) || 0, a = asusSegCg(text);
+      if (a.acc) { info.acc++; continue; }
+      info.rows++;
+      groupAdd(g, a.seg, a.cg, q, a.sku || text, a.note);
+    }
+    return { groups: g, info: info };
+  }
+  function segRank(s) { var i = SEGMENTS.Asus.indexOf(s); return i < 0 ? 99 : i; }
+  function invHitungPusat(invSheets, soSheets, soStore) {
+    var I = loadGroups(invSheets, 'inv'), S = loadGroups(soSheets, 'so', soStore);
+    if (!I) return { error: 'File inventory: tidak ketemu kolom tipe (Code / Model_Name / Product) dan stok (OnHand / Final_Inventory / Qty Stok).' };
+    if (!S) return { error: 'File sellout: tidak ketemu kolom (Segment + CPU/GPU + Qty, atau Type/Model_Name + Quantity/Sell_Out).' };
+    var keys = Object.keys(I.groups);
+    Object.keys(S.groups).forEach(function (k) { if (keys.indexOf(k) < 0) keys.push(k); });
+    var rows = keys.map(function (k) {
+      var a = I.groups[k] || { qty: 0, skus: [], notes: [] }, b = S.groups[k] || { qty: 0, skus: [], notes: [] }, x = I.groups[k] || S.groups[k];
+      var notes = a.notes.concat(b.notes.filter(function (n) { return a.notes.indexOf(n) < 0; }));
+      if (!I.groups[k]) notes.unshift('terjual tapi tidak ada di stok minggu lalu');
+      var end = a.qty - b.qty;
+      if (end < 0) notes.push('hasil minus');
+      return { seg: x.seg, cg: x.cg, stock: a.qty, sold: b.qty, end: end, extra: !I.groups[k], skusInv: a.skus, skusSo: b.skus,
+        note: notes.join('; '), flag: !x.seg || !x.cg || end < 0 || !I.groups[k] };
+    });
+    // urut: segmen sesuai daftar ASUS, lalu CPU/GPU; yang belum diketahui & sellout tanpa stok di bawah
+    rows.sort(function (p, q) {
+      return (p.extra - q.extra) || ((!p.seg) - (!q.seg)) || (segRank(p.seg) - segRank(q.seg)) || (cpuRank(p.cg) - cpuRank(q.cg));
+    });
+    return { rows: rows, inv: I.info, so: S.info };
+  }
+  function invPusatGrid(res) {
+    var rows = [['Segment', 'CPU/GPU', 'Inventory Qty (On Hand)'].map(function (h) { return { v: h, s: 'h' }; })];
+    res.rows.forEach(function (r) {
+      var f = function (v) { return r.flag ? { v: v, s: 'flag' } : v; };
+      rows.push([f(r.seg || LABEL_UNKNOWN), f(r.cg || LABEL_UNKNOWN), f(r.end)]);
+    });
+    return { name: 'Inventory', rows: rows, freeze: 1, widths: [18, 14, 24] };
+  }
+
   /* ---------- gabung per procesor (CPU/GPU): 1 baris per CPU/GPU, qty dijumlah ---------- */
+  var LABEL_UNKNOWN = '(belum diketahui)';
   var CPU_ORDER = ['Celeron', 'Athlon', 'i3', 'R3', 'i5', 'R5', 'i7', 'R7', 'i9', 'R9', 'Qualcomm'];
   function cpuRank(v) {
     var i = CPU_ORDER.indexOf(v);
@@ -897,7 +1008,7 @@
     return v ? 100 + (isFinite(n) ? n / 10000 : 0.99) + (/ti$/i.test(v) ? 0.00001 : 0) : 9999;
   }
   function sortGroups(list) { return list.sort(function (a, b) { return cpuRank(a.cpu) - cpuRank(b.cpu); }); }
-  var LABEL_UNKNOWN = '(belum diketahui)';
+
 
   // Rapikan: kolom angka dijumlah (kecuali kolom minggu/tahun), kolom teks diganti jumlah & daftar SKU
   function invRapikanGroup(res) {
@@ -992,7 +1103,7 @@
     excelSerial: excelSerial, sellGrid: sellGrid, invGrid: invGrid,
     findHeader: findHeader, resolveStore: resolveStore, convertSellRow: convertSellRow, convertInvRow: convertInvRow, convertWorkbook: convertWorkbook, asReports: asReports,
     skuOf: skuOf, invCpuGpu: invCpuGpu, findTable: findTable, invRapikan: invRapikan, invHitung: invHitung, invRapikanGrid: invRapikanGrid, invHitungGrid: invHitungGrid,
-    invRapikanGroup: invRapikanGroup, invHitungGroup: invHitungGroup, invRapikanGroupGrid: invRapikanGroupGrid, invHitungGroupGrid: invHitungGroupGrid
+    invRapikanGroup: invRapikanGroup, invHitungPusat: invHitungPusat, invPusatGrid: invPusatGrid, asusSegCg: asusSegCg, invHitungGroup: invHitungGroup, invRapikanGroupGrid: invRapikanGroupGrid, invHitungGroupGrid: invHitungGroupGrid
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = global.SO;
 })(typeof window !== 'undefined' ? window : globalThis);

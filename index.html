@@ -143,17 +143,20 @@
     <div id="sub-hitung" class="sub">
       <div class="card">
         <h2>Hitung stok akhir</h2>
-        <p class="muted small">Stok akhir = stok inventory minggu lalu − sellout minggu lalu, dicocokkan per Asus SKU. Sellout yang tidak ada di stok minggu lalu ditaruh di paling bawah (stok akhir minus). Aksesori tidak ikut dihitung. Hasil digabung per procesor; detail per SKU ada di sheet kedua.</p>
+        <p class="muted small">1. Inventory minggu lalu (mis. kolom Product, Variant, Code, OnHand: Asus SKU dari <b>Code</b>, qty dari <b>OnHand</b>). 2. Sellout minggu kemarin (format pusat dengan Segment &amp; CPU/GPU, atau per tipe). Keduanya dikelompokkan per <b>Segment + CPU/GPU</b>, lalu stok − sellout. Hasilnya 3 kolom: Segment, CPU/GPU, Inventory Qty (On Hand). Sellout yang tidak ada di stok ditaruh di paling bawah (minus). Aksesori &amp; merek selain ASUS tidak ikut.</p>
         <div class="grid2 even">
           <label class="filebtn drop"><span class="dz-t">1. File inventory minggu lalu</span><small class="dz-s">klik untuk pilih file, atau tarik &amp; lepas file ke sini</small><input type="file" id="hiInv" accept=".xlsx,.csv"></label>
           <label class="filebtn drop"><span class="dz-t">2. File sellout minggu lalu</span><small class="dz-s">klik untuk pilih file, atau tarik &amp; lepas file ke sini</small><input type="file" id="hiSo" accept=".xlsx,.csv"></label>
         </div>
+        <label id="hiStoreWrap" class="hide">Toko di file sellout (file berisi beberapa toko, pilih toko yang stoknya di-upload)
+          <select id="hiStore"></select>
+        </label>
         <div id="hiInfo" class="small muted"></div>
         <div id="hiSum" class="chips"></div>
         <div id="hiBtns" class="row hide"><button id="btnHi" class="primary">Download stok akhir</button></div>
-        <h3 id="hiGTitle" class="hide">Per procesor (CPU/GPU)</h3>
+        <h3 id="hiGTitle" class="hide">Hasil (Inventory format pusat)</h3>
         <div class="tablewrap"><table class="plain" id="hiGroup"></table></div>
-        <details id="hiDet" class="hide"><summary class="small">Lihat detail per SKU</summary><div class="tablewrap"><table class="plain" id="hiTable"></table></div></details>
+        <details id="hiDet" class="hide"><summary class="small">Lihat perhitungan (stok − sellout per baris)</summary><div class="tablewrap"><table class="plain" id="hiTable"></table></div></details>
       </div>
     </div>
 

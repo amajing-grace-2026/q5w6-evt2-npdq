@@ -338,6 +338,7 @@
       var lbl = this.parentNode;
       readAny(f).then(function (sheets) {
         hi[id === 'hiInv' ? 'inv' : 'so'] = { file: baseName(f), sheets: sheets };
+        if (id === 'hiSo') hi.store = '';
         lbl.firstChild.textContent = (id === 'hiInv' ? '1. Inventory: ' : '2. Sellout: ') + f.name;
         runHitung();
       }).catch(function (e) { $('hiInfo').textContent = 'Gagal membaca ' + f.name + ': ' + e.message; });
@@ -345,25 +346,45 @@
   });
   function runHitung() {
     if (!hi.inv || !hi.so) { $('hiInfo').textContent = 'Upload ' + (!hi.inv ? 'file inventory minggu lalu' : 'file sellout minggu lalu') + '.'; return; }
-    var res = SO.invHitung(hi.inv.sheets, hi.so.sheets);
+    var store = hi.store || '';
+    var res = SO.invHitungPusat(hi.inv.sheets, hi.so.sheets, store);
     hi.res = res;
-    if (res.error) { renderGroup('hi'); $('hiInfo').textContent = res.error; $('hiBtns').classList.add('hide'); $('hiSum').innerHTML = ''; $('hiTable').innerHTML = ''; return; }
+    var clear = function (msg) { $('hiGTitle').classList.add('hide'); $('hiDet').classList.add('hide'); $('hiGroup').innerHTML = ''; $('hiTable').innerHTML = ''; $('hiBtns').classList.add('hide'); $('hiSum').innerHTML = ''; $('hiInfo').textContent = msg; };
+    if (res.error) { clear(res.error); return; }
+    // file sellout berisi beberapa toko -> pilih toko
+    var codes = Object.keys(res.so.stores);
+    $('hiStoreWrap').classList.toggle('hide', codes.length < 2);
+    if (codes.length >= 2) {
+      $('hiStore').innerHTML = '<option value="">— semua toko (' + codes.length + ') —</option>' + codes.map(function (c) {
+        var s = storeByCode(c); return '<option value="' + esc(c) + '"' + (c === store ? ' selected' : '') + '>' + esc(s ? s.name : c) + ' (' + res.so.stores[c] + ' baris)</option>';
+      }).join('');
+    }
     var t = function (k) { return res.rows.reduce(function (a, x) { return a + x[k]; }, 0); };
-    $('hiInfo').textContent = 'Inventory: ' + hi.inv.file + ' (sheet ' + res.invSheet + ') · Sellout: ' + hi.so.file + ' (sheet ' + res.soSheet + ')';
+    var lbl = function (inf) { return inf.sheet + ', ' + inf.format; };
+    $('hiInfo').textContent = 'Inventory: ' + hi.inv.file + ' (' + lbl(res.inv) + ') · Sellout: ' + hi.so.file + ' (' + lbl(res.so) + ')';
+    var extra = res.rows.filter(function (r) { return r.extra; }).length, minus = res.rows.filter(function (r) { return r.end < 0; }).length, unk = res.rows.filter(function (r) { return !r.seg || !r.cg; }).length;
     $('hiSum').innerHTML = '<span class="chip">Stok minggu lalu: <b>' + t('stock') + '</b></span><span class="chip">Sellout: <b>' + t('sold') + '</b></span><span class="chip">Stok akhir: <b>' + t('end') + '</b></span>' +
-      (res.extra ? '<span class="chip need">Sellout tanpa stok: <b>' + res.extra + '</b></span>' : '') + (res.negative ? '<span class="chip need">Stok minus: <b>' + res.negative + '</b></span>' : '') +
-      (res.accessory ? '<span class="chip">Aksesori dibuang: <b>' + res.accessory + '</b></span>' : '');
-    $('hiBtns').classList.remove('hide');
-    hi.group = SO.invHitungGroup(res);
-    renderGroup('hi', ['CPU/GPU', 'Stok mg lalu', 'Sellout', 'Stok akhir', 'Jumlah SKU', 'Keterangan'],
-      hi.group.map(function (g) { return { cells: [g.cpu, g.stock, g.sold, g.end, g.n, g.note], flag: g.flag }; }), 4);
-    $('hiTable').innerHTML = '<thead><tr><th>Model_Name</th><th>Asus SKU</th><th>CPU/GPU</th><th class="num">Stok mg lalu</th><th class="num">Sellout</th><th class="num">Stok akhir</th><th>Keterangan</th></tr></thead><tbody>' +
+      (codes.length >= 2 && !store ? '<span class="chip need">Sellout berisi ' + codes.length + ' toko, pilih tokonya di atas</span>' : '') +
+      (extra ? '<span class="chip need">Sellout tanpa stok: <b>' + extra + '</b></span>' : '') + (minus ? '<span class="chip need">Hasil minus: <b>' + minus + '</b></span>' : '') +
+      (unk ? '<span class="chip need">Belum diketahui: <b>' + unk + '</b></span>' : '') +
+      (res.so.nonAsus ? '<span class="chip">Sellout non-ASUS dilewati: ' + res.so.nonAsus + '</span>' : '') + ((res.inv.acc + res.so.acc) ? '<span class="chip">Aksesori dibuang: ' + (res.inv.acc + res.so.acc) + '</span>' : '');
+    $('hiBtns').classList.remove('hide'); $('hiGTitle').classList.remove('hide'); $('hiDet').classList.remove('hide');
+    var U = '(belum diketahui)';
+    $('hiGroup').innerHTML = '<thead><tr><th>Segment</th><th>CPU/GPU</th><th class="num">Inventory Qty (On Hand)</th></tr></thead><tbody>' +
+      res.rows.map(function (r) { return '<tr class="' + (r.flag ? 'need' : '') + '"><td>' + esc(r.seg || U) + '</td><td>' + esc(r.cg || U) + '</td><td class="num"><b>' + r.end + '</b></td></tr>'; }).join('') +
+      '<tr><td><b>TOTAL</b></td><td></td><td class="num"><b>' + t('end') + '</b></td></tr></tbody>';
+    $('hiTable').innerHTML = '<thead><tr><th>Segment</th><th>CPU/GPU</th><th class="num">Stok mg lalu</th><th class="num">Sellout</th><th class="num">Hasil</th><th>Keterangan</th><th>SKU di stok</th><th>SKU terjual</th></tr></thead><tbody>' +
       res.rows.map(function (r) {
-        return '<tr class="' + (r.flag ? 'need' : '') + '"><td>' + esc(r.model) + '</td><td>' + esc(r.sku) + '</td><td>' + esc(r.cpugpu) + '</td><td class="num">' + r.stock + '</td><td class="num">' + (r.sold || '') +
-          '</td><td class="num"><b>' + r.end + '</b></td><td class="small muted">' + esc(r.note) + '</td></tr>';
+        return '<tr class="' + (r.flag ? 'need' : '') + '"><td>' + esc(r.seg || U) + '</td><td>' + esc(r.cg || U) + '</td><td class="num">' + r.stock + '</td><td class="num">' + r.sold + '</td><td class="num"><b>' + r.end + '</b></td>' +
+          '<td class="small">' + esc(r.note) + '</td><td class="small muted">' + esc(r.skusInv.join(', ')) + '</td><td class="small muted">' + esc(r.skusSo.join(', ')) + '</td></tr>';
       }).join('') + '</tbody>';
   }
-  $('btnHi').addEventListener('click', function () { if (hi.res && !hi.res.error) download(XLSXW.build([SO.invHitungGroupGrid(hi.group), SO.invHitungGrid(hi.res)]), hi.inv.file + ' - Stok Akhir.xlsx'); });
+  $('hiStore').addEventListener('change', function () { hi.store = this.value; runHitung(); });
+  $('btnHi').addEventListener('click', function () {
+    if (!hi.res || hi.res.error) return;
+    var s = storeByCode(hi.store || '');
+    download(XLSXW.build([SO.invPusatGrid(hi.res)]), hi.inv.file + (s ? ' - ' + s.name.split(' - ')[0] : '') + ' - Stok Akhir.xlsx');
+  });
 
   /* ---------- tab Format Pusat ---------- */
   function renderPusat() {
