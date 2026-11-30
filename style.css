@@ -18,11 +18,12 @@
 body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 a { color: var(--pri); }
 .top { background: var(--pri); color: var(--pri-ink); padding: 10px 16px 0; position: sticky; top: 0; z-index: 5; }
-.brand { display: flex; gap: 10px; align-items: center; }
+.brand { display: flex; gap: 10px; align-items: center; justify-content: center; }
 .brand img { width: 34px; height: 34px; }
 .brand small { display: block; opacity: .85; font-size: 12px; }
 .tabs { display: flex; gap: 4px; margin-top: 8px; overflow-x: auto; }
 .tabs button { background: transparent; color: inherit; border: 0; padding: 9px 12px; font: inherit; opacity: .8; border-bottom: 3px solid transparent; cursor: pointer; white-space: nowrap; }
+.tabs button:first-child { margin-left: auto; } .tabs button:last-child { margin-right: auto; }  /* rata tengah, tetap bisa digeser di HP */
 .tabs button.on { opacity: 1; border-bottom-color: #fff; font-weight: 600; }
 .pill { background: rgba(255,255,255,.25); border-radius: 10px; padding: 0 7px; font-size: 12px; }
 main { max-width: 1200px; margin: 0 auto; padding: 14px 16px 40px; }
@@ -70,3 +71,9 @@ table.edit select { min-width: 118px; }
 .report li.flag { color: var(--bad); }
 .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #222; color: #fff; padding: 9px 16px; border-radius: 8px; font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .2s; max-width: calc(100% - 32px); }
 .toast.on { opacity: .95; }
+.subtabs { display: flex; justify-content: center; gap: 0; margin: 0 auto 14px; width: max-content; max-width: 100%; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--card); }
+.subtabs button { border: 0; border-radius: 0; padding: 9px 22px; background: transparent; }
+.subtabs button.on { background: var(--pri); color: var(--pri-ink); font-weight: 600; }
+.sub { display: none; } .sub.on { display: block; }
+table.plain tr.need td { background: var(--warn); }
+.num { text-align: right; }

@@ -121,9 +121,41 @@
 
   <!-- ============ INVENTORY ============ -->
   <section id="tab-inv" class="tab">
+    <div class="subtabs" id="invSubtabs">
+      <button data-sub="rapikan" class="on">1. Rapikan</button>
+      <button data-sub="hitung">2. Hitungkan</button>
+    </div>
+
+    <div id="sub-rapikan" class="sub on">
+      <div class="card">
+        <h2>Rapikan file inventory</h2>
+        <p class="muted small">Upload file inventory (Model_Name, Sell_Out, Final_Inventory, WeekNo, atau daftar stok dengan nama produk panjang). Di kanan ditambah kolom <b>Asus SKU</b> (tipe bersih dari Pricelist AP) dan <b>CPU/GPU</b>: GPU dedicated ditulis tipe GPU-nya (3050, 4050, 5050 …), GPU integrated ditulis CPU-nya (Core 3 = i3, Core 5/Ultra 5 = i5, Core 7/Ultra 7 = i7). Aksesori dibuang dari hasil. Baris kuning perlu dicek.</p>
+        <label class="ghost filebtn">Pilih file inventory (.xlsx / .csv)<input type="file" id="rpFile" accept=".xlsx,.csv"></label>
+        <div id="rpInfo" class="small muted"></div>
+        <div id="rpSum" class="chips"></div>
+        <div id="rpBtns" class="row hide"><button id="btnRp" class="primary">Download hasil rapikan</button></div>
+        <div class="tablewrap"><table class="plain" id="rpTable"></table></div>
+      </div>
+    </div>
+
+    <div id="sub-hitung" class="sub">
+      <div class="card">
+        <h2>Hitung stok akhir</h2>
+        <p class="muted small">Stok akhir = stok inventory minggu lalu − sellout minggu lalu, dicocokkan per Asus SKU. Sellout yang tidak ada di stok minggu lalu ditaruh di paling bawah (stok akhir minus). Aksesori tidak ikut dihitung.</p>
+        <div class="grid2">
+          <label class="ghost filebtn">1. File inventory minggu lalu<input type="file" id="hiInv" accept=".xlsx,.csv"></label>
+          <label class="ghost filebtn">2. File sellout minggu lalu<input type="file" id="hiSo" accept=".xlsx,.csv"></label>
+        </div>
+        <div id="hiInfo" class="small muted"></div>
+        <div id="hiSum" class="chips"></div>
+        <div id="hiBtns" class="row hide"><button id="btnHi" class="primary">Download stok akhir</button></div>
+        <div class="tablewrap"><table class="plain" id="hiTable"></table></div>
+      </div>
+    </div>
+
     <div class="card">
-      <h2>Inventory</h2>
-      <p>Aturan pengisian inventory belum ada, jadi tab ini belum bisa input. Sheet <b>Inventory</b> sudah ikut di file Excel (baru header kolom):</p>
+      <h3>Kolom Inventory format pusat</h3>
+      <p class="small muted">Sheet <b>Inventory</b> di file Excel sellout memakai kolom ini:</p>
       <div class="tablewrap"><table class="plain"><thead><tr id="invHead"></tr></thead></table></div>
     </div>
   </section>

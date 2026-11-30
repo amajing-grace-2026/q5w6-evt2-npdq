@@ -285,6 +285,67 @@
   $('btnOldPusat').addEventListener('click', function () { exportOld(true); });
   $('btnOldAll').addEventListener('click', function () { exportOld(false); });
 
+  /* ---------- tab Inventory: Rapikan & Hitungkan ---------- */
+  $('invSubtabs').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    document.querySelectorAll('#invSubtabs button').forEach(function (x) { x.classList.toggle('on', x === b); });
+    document.querySelectorAll('#tab-inv .sub').forEach(function (x) { x.classList.toggle('on', x.id === 'sub-' + b.dataset.sub); });
+  });
+  function readAny(f) { return /\.csv$/i.test(f.name) ? f.text().then(XLSXR.readCsv) : f.arrayBuffer().then(XLSXR.read); }
+  function baseName(f) { return f.name.replace(/\.(xlsx|csv)$/i, ''); }
+
+  var rp = null;
+  $('rpFile').addEventListener('change', function () {
+    var f = this.files[0]; if (!f) return; this.value = '';
+    $('rpInfo').textContent = 'Membaca ' + f.name + '…';
+    readAny(f).then(function (sheets) {
+      var res = SO.invRapikan(sheets);
+      if (!res) throw new Error('tidak ketemu kolom tipe (Model_Name / Nama Produk / Type)');
+      rp = { file: baseName(f), res: res };
+      $('rpInfo').textContent = f.name + ' · sheet ' + res.sheet;
+      $('rpSum').innerHTML = '<span class="chip">Baris: <b>' + res.rows.length + '</b></span><span class="chip' + (res.flagged ? ' need' : '') + '">Perlu dicek: <b>' + res.flagged + '</b></span>' + (res.accessory ? '<span class="chip">Aksesori dibuang: <b>' + res.accessory + '</b></span>' : '');
+      $('rpBtns').classList.remove('hide');
+      var n = res.header.length;
+      $('rpTable').innerHTML = '<thead><tr>' + res.header.map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('') + '<th>Catatan</th></tr></thead><tbody>' +
+        res.rows.slice(0, 400).map(function (r) {
+          return '<tr class="' + (r.flag ? 'need' : '') + '">' + r.cells.map(function (v, i) { return '<td' + (i >= n - 2 ? ' style="font-weight:600"' : '') + '>' + esc(v) + '</td>'; }).join('') +
+            '<td class="small muted">' + esc(r.notes.join('; ')) + '</td></tr>';
+        }).join('') + '</tbody>';
+    }).catch(function (e) { rp = null; $('rpBtns').classList.add('hide'); $('rpSum').innerHTML = ''; $('rpTable').innerHTML = ''; $('rpInfo').textContent = 'Gagal: ' + e.message; });
+  });
+  $('btnRp').addEventListener('click', function () { if (rp) download(XLSXW.build([SO.invRapikanGrid(rp.res)]), rp.file + ' - Rapi.xlsx'); });
+
+  var hi = { inv: null, so: null };
+  ['hiInv', 'hiSo'].forEach(function (id) {
+    $(id).addEventListener('change', function () {
+      var f = this.files[0]; if (!f) return; this.value = '';
+      var lbl = this.parentNode;
+      readAny(f).then(function (sheets) {
+        hi[id === 'hiInv' ? 'inv' : 'so'] = { file: baseName(f), sheets: sheets };
+        lbl.firstChild.textContent = (id === 'hiInv' ? '1. Inventory: ' : '2. Sellout: ') + f.name;
+        runHitung();
+      }).catch(function (e) { $('hiInfo').textContent = 'Gagal membaca ' + f.name + ': ' + e.message; });
+    });
+  });
+  function runHitung() {
+    if (!hi.inv || !hi.so) { $('hiInfo').textContent = 'Upload ' + (!hi.inv ? 'file inventory minggu lalu' : 'file sellout minggu lalu') + '.'; return; }
+    var res = SO.invHitung(hi.inv.sheets, hi.so.sheets);
+    hi.res = res;
+    if (res.error) { $('hiInfo').textContent = res.error; $('hiBtns').classList.add('hide'); $('hiSum').innerHTML = ''; $('hiTable').innerHTML = ''; return; }
+    var t = function (k) { return res.rows.reduce(function (a, x) { return a + x[k]; }, 0); };
+    $('hiInfo').textContent = 'Inventory: ' + hi.inv.file + ' (sheet ' + res.invSheet + ') · Sellout: ' + hi.so.file + ' (sheet ' + res.soSheet + ')';
+    $('hiSum').innerHTML = '<span class="chip">Stok minggu lalu: <b>' + t('stock') + '</b></span><span class="chip">Sellout: <b>' + t('sold') + '</b></span><span class="chip">Stok akhir: <b>' + t('end') + '</b></span>' +
+      (res.extra ? '<span class="chip need">Sellout tanpa stok: <b>' + res.extra + '</b></span>' : '') + (res.negative ? '<span class="chip need">Stok minus: <b>' + res.negative + '</b></span>' : '') +
+      (res.accessory ? '<span class="chip">Aksesori dibuang: <b>' + res.accessory + '</b></span>' : '');
+    $('hiBtns').classList.remove('hide');
+    $('hiTable').innerHTML = '<thead><tr><th>Model_Name</th><th>Asus SKU</th><th>CPU/GPU</th><th class="num">Stok mg lalu</th><th class="num">Sellout</th><th class="num">Stok akhir</th><th>Keterangan</th></tr></thead><tbody>' +
+      res.rows.map(function (r) {
+        return '<tr class="' + (r.flag ? 'need' : '') + '"><td>' + esc(r.model) + '</td><td>' + esc(r.sku) + '</td><td>' + esc(r.cpugpu) + '</td><td class="num">' + r.stock + '</td><td class="num">' + (r.sold || '') +
+          '</td><td class="num"><b>' + r.end + '</b></td><td class="small muted">' + esc(r.note) + '</td></tr>';
+      }).join('') + '</tbody>';
+  }
+  $('btnHi').addEventListener('click', function () { if (hi.res && !hi.res.error) download(XLSXW.build([SO.invHitungGrid(hi.res)]), hi.inv.file + ' - Stok Akhir.xlsx'); });
+
   /* ---------- tab Format Pusat ---------- */
   function renderPusat() {
     var list = filtered(), f = $('fFrom').value, t = $('fTo').value, s = storeByCode($('fStore').value);
