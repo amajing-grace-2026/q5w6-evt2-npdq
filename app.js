@@ -372,7 +372,8 @@
 
   function markKey() { document.body.classList.toggle('nokey', !settings.apiKey); }   // tombol Gemini hanya muncul jika ada API key
   markKey();
-  $('asusDbInfo').textContent = window.SO_ASUS_DB ? SO_ASUS_DB.n + ' tipe · ' + SO_ASUS_DB.date : 'data belum dimuat';
+  $('elsDbInfo').textContent = window.SO_ELS_DB ? SO_ELS_DB.n + ' laptop · tanggal ' + SO_ELS_DB.date : 'data belum dimuat';
+  $('asusDbInfo').textContent =window.SO_ASUS_DB ? SO_ASUS_DB.n + ' tipe · ' + SO_ASUS_DB.date : 'data belum dimuat';
   updateCount();
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(function () {});
   window.SELLOUT_APP = { get reports() { return reports; }, get draft() { return draft; } };   // pengait tes

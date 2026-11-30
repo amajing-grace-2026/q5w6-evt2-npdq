@@ -146,7 +146,7 @@
       if (/OMEN/.test(u)) return 'Omen';
       if (/VICTUS/.test(u)) return 'Victus';
       if (/OMNIBOOK/.test(u)) return 'OmniBook';
-      if (/\b1[45]S\b|\b1[45]S-/.test(u)) return '14S';
+      if (/\b1[45]S\b|\b1[45]S-|\b1[45]-[A-Z]{2}\d{4}/.test(u)) return '14S';   // HP 14-ep/em (penerus 14s) ikut 14S
       return '';
     }
     if (brand === 'MSI') {
@@ -198,7 +198,7 @@
     if (tipe && tipe.toUpperCase() !== model.toUpperCase()) parts.push('Tipe ' + tipe);
     if (spec.fromDict) {
       var d = spec.fromDict;
-      var dp = ['CPU ' + (d.cpuText || '-'), 'GPU ' + (d.gpuType === 'dedicated' ? 'dedicated ' : 'integrated ') + (d.gpuText || '')];
+      var dp = ['CPU ' + (d.cpuText || '-'), ('GPU ' + (d.gpuType === 'dedicated' ? 'dedicated ' : 'integrated ') + (d.gpuText || '')).trim()];
       if (spec.ram) dp.push('RAM ' + spec.ram + 'GB'); if (spec.storage) dp.push('SSD ' + spec.storage);
       if (spec.cpuNote) dp.push('catatan: ' + spec.cpuNote);
       if (d.note) dp.push('catatan: ' + d.note);
@@ -340,28 +340,94 @@
       brandRaw: brandRaw, model: model, needsLookup: false, fromDict: false, fromCatalog: true };
   }
 
+  /* ---------- semua merek: cek tipe di Pricelist ELS (els-db.js) ---------- */
+  // item = [brand, tipe lengkap, spesifikasi, cpu singkat]
+  var ALIAS = { IDEAPAD: 'IP', VB: 'VIVOBOOK', ZB: 'ZENBOOK' };
+  // kata tipe harus muncul utuh: "2" tidak cocok ke "20"/"128GB"; "HYPE3" cocok ke "Hype 3"
+  function tokRe(t) {
+    var p = t.replace(/([A-Z])(?=\d)/g, '$1[^A-Z0-9]*').replace(/(\d)(?=[A-Z])/g, '$1[^A-Z0-9]*');
+    return new RegExp('(^|[^A-Z0-9])' + p + (/\d$/.test(t) ? '(?![0-9])' : '(?![A-Z])'));
+  }
+  function elsMatch(brandRaw, model, spec) {
+    var DB = global.SO_ELS_DB;
+    if (!DB || !DB.items || !model) return null;
+    var b = brandOf(brandRaw);
+    var toks = typeName(model).toUpperCase().split(/[^A-Z0-9]+/).filter(function (t) { return t && ['LAPTOP', 'NOTEBOOK', 'NB'].indexOf(t) < 0 && t !== nrm(brandRaw); })
+      .map(function (t) { return ALIAS[t] || t; });
+    // minimal satu kata yang khas (>= 3 huruf/angka dan ada hurufnya)
+    if (!toks.some(function (t) { return t.length >= 3 && /[A-Z]/.test(t); })) return null;
+    // utamakan urutan kata yang sama persis ("HYPE 2" bukan "HYPE 5 X5-2"), baru kata-kata terpisah
+    var phrase = new RegExp(tokRe(toks.join('\u0001')).source.split('\u0001').join('[^A-Z0-9]*'));
+    var res = toks.map(tokRe);
+    var mine = DB.items.filter(function (it) { return brandOf(it[0]) === b; });
+    var hayOf = function (it) { return it[1].toUpperCase().replace(/IDEAPAD/g, 'IP'); };
+    var list = mine.filter(function (it) { return phrase.test(hayOf(it)); });
+    if (!list.length) list = mine.filter(function (it) { var h = hayOf(it); return res.every(function (re) { return re.test(h); }); });
+    if (!list.length) return null;
+    function narrow(fn) { var f = list.filter(fn); if (f.length) list = f; }
+    var specOf = function (it) { return readSpec(it[3] + ' ' + it[2]); };
+    if (spec.cpu) narrow(function (it) { return specOf(it).cpu === spec.cpu; });
+    if (spec.gpu) narrow(function (it) { return specOf(it).gpu === spec.gpu || readSpec(it[1]).gpu === spec.gpu; });
+    if (spec.ram) narrow(function (it) { return specOf(it).ram === spec.ram || new RegExp('\\(' + spec.ram + '/').test(it[1]); });
+    if (spec.storage) narrow(function (it) { return it[1].replace(/\s/g, '').toUpperCase().indexOf('/' + spec.storage) >= 0; });
+    var infos = list.map(function (it) {
+      var g = readSpec(it[1] + ' ' + it[2]).gpu;
+      return { model: brandOf(it[0]) + ' ' + it[1].split(/\s\(/)[0], cpuText: (it[2].split('|')[0] || it[3]).replace(/\s*\(.*$/, '').trim(),
+        gpuType: g ? 'dedicated' : 'integrated', gpuText: g ? (g === 'Radeon' ? 'Radeon' : 'RTX ' + g) : '',
+        spec: it[0] + ' ' + it[1] + ' | ' + it[2] + ' | Sumber: Pricelist ELS ' + DB.date, source: 'Pricelist ELS ' + DB.date };
+    });
+    var keys = uniq(infos.map(function (x) { var s = specFromInfo(x); return x.gpuType + ':' + (x.gpuType === 'dedicated' ? s.gpu : s.cpu); }));
+    if (keys.length === 1 && keys[0].split(':')[1]) {
+      var info = infos[0];
+      if (infos.length > 1) {
+        info = Object.assign({}, info, { note: infos.length + ' varian di ELS, CPU/GPU sama' });
+        info.spec = 'Pricelist ELS ' + DB.date + ': ' + infos.length + ' varian (' + list.slice(0, 3).map(function (it) { return it[1]; }).join(' ; ') + (list.length > 3 ? ' ; …' : '') + ')';
+      }
+      return { info: info };
+    }
+    var lbl = function (it) { var g = readSpec(it[1] + ' ' + it[2]).gpu; return it[3] + (g ? ' + ' + (g === 'Radeon' ? 'Radeon' : 'RTX ' + g) : ''); };
+    return { note: 'Pricelist ELS: ' + list.length + ' varian dengan CPU/GPU berbeda (' + uniq(list.map(lbl)).join(' / ') + '), pilih manual',
+      spec: 'Pricelist ELS ' + DB.date + ': ' + list.slice(0, 4).map(function (it) { return it[1] + ' [' + it[3] + ']'; }).join(' ; ') + (list.length > 4 ? ' ; …' : '') };
+  }
+
   function makeRow(brandRaw, model, qty, dict) {
     var brand = brandOf(brandRaw);
     if (brandRaw === 'ASUS') brand = 'Asus';
     var spec = readSpec(brandRaw + ' ' + model);
     if (brand === 'Asus' && model) { var am = asusMatch(model, spec); if (am) return asusRow(brandRaw, model, qty, spec, am); }
     var info = !spec.cpu && !spec.gpu && model ? findType(brandRaw, model, dict) : null;
+    // belum ada di kamus -> cari di Pricelist ELS
+    var elsR2 = '', elsNote = '';
+    if (!info && model) {
+      var els = elsMatch(brandRaw, model, spec);
+      if (els && els.info) {
+        if (!spec.cpu && !spec.gpu) info = els.info;
+        else {
+          // CPU sudah tertulis tapi GPU belum (atau sebaliknya): lengkapi dari ELS
+          elsR2 = els.info.spec;
+          var se = specFromInfo(els.info);
+          if (els.info.gpuType === 'dedicated' && !spec.gpu && se.gpu) { spec.gpu = se.gpu; elsNote = 'GPU ' + els.info.gpuText + ' dari Pricelist ELS'; }
+        }
+      }
+      else if (els) { elsNote = els.note; elsR2 = els.spec; }
+    }
     if (info) {
       var s2 = specFromInfo(info);
       spec.fromDict = info; spec.cpuNote = s2.cpuNote;
       if (info.gpuType === 'dedicated') spec.gpu = s2.gpu; else spec.cpu = s2.cpu;
     }
-    var seg = guessSegment(brand, brandRaw + ' ' + model, spec);
+    var seg = guessSegment(brand, brandRaw + ' ' + model + (info && info.model ? ' ' + info.model : ''), spec);
     if (info && info.segment && segmentsOf(brand).indexOf(info.segment) >= 0 && (!seg || pusatBrand(brand) !== 'Local Brand')) seg = info.segment;
     var cg = pickCpuGpu(brand, seg, spec);
     var rem = buildRemarks(brandRaw, model, spec, brand, seg);
-    return { brand: brand, segment: seg, cpugpu: cg, qty: qty, remarks: rem.text, remarks2: info && info.spec ? info.spec : '', flag: rem.flag, full: rem.full,
+    if (elsNote) rem.text += ' | catatan: ' + elsNote;
+    return { brand: brand, segment: seg, cpugpu: cg, qty: qty, remarks: rem.text, remarks2: info && info.spec ? info.spec : elsR2, flag: rem.flag, full: rem.full,
       src: (brandRaw + ' ' + model).trim(), brandRaw: brandRaw, model: model, needsLookup: !!model && !info && !spec.cpu && !spec.gpu && seg !== 'ACCY' && cg !== 'N/A', fromDict: !!info };
   }
 
   /* ---------- qty di akhir baris model ---------- */
   function splitQty(s) {
-    var m = s.match(/^(.*?)\s*(?:[=:]|\bx|\bqty)\s*(\d{1,3})\s*(?:unit|pcs|u)?\s*$/i) ||
+    var m = s.match(/^(.*?)\s*(?:[=:]|(?:^|\s)x|\bqty)\s*(\d{1,3})\s*(?:unit|pcs|u)?\s*$/i) ||
       s.match(/^(.*?)\s+(\d{1,3})\s*(?:unit|pcs)\s*$/i) || s.match(/^(.*?)\s*\((\d{1,3})\s*(?:unit|pcs)?\)\s*$/i) ||
       s.match(/^(\d{1,3})\s*(?:unit|pcs|x)\s+(.*)$/i);
     if (!m) return { model: s, qty: null };
@@ -475,7 +541,7 @@
     STORES: STORES, AM_NAME: AM_NAME, BRANDS: BRANDS, BIG5: BIG5, LOCAL_NAMES: LOCAL_NAMES, brandOf: brandOf, pusatBrand: pusatBrand, segmentsOf: segmentsOf, cpuGpuOf: cpuGpuOf, SEGMENTS: SEGMENTS, CPUGPU: CPUGPU,
     SELLOUT_COLS: SELLOUT_COLS, INVENTORY_COLS: INVENTORY_COLS,
     parseDate: parseDate, readSpec: readSpec, guessSegment: guessSegment, pickCpuGpu: pickCpuGpu,
-    buildRemarks: buildRemarks, makeRow: makeRow, TYPE_SEED: TYPE_SEED, findType: findType, typeKey: typeKey, typeName: typeName, applyInfo: applyInfo, parseReport: parseReport, toRows: toRows,
+    buildRemarks: buildRemarks, makeRow: makeRow, TYPE_SEED: TYPE_SEED, findType: findType, elsMatch: elsMatch, asusMatch: asusMatch, typeKey: typeKey, typeName: typeName, applyInfo: applyInfo, parseReport: parseReport, toRows: toRows,
     excelSerial: excelSerial, sellGrid: sellGrid, invGrid: invGrid
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = global.SO;
