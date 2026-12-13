@@ -48,7 +48,7 @@
     'MSI|Modern': ['N/A', 'R5', 'R7'],
     'MSI|Gaming': ['3050', '4050', '5050', '5060', '5070 & Above'],
     'Local Brand|Mainstream': ['Celeron', 'Athlon', 'i3', 'i5', 'i7', 'i9', 'R3', 'R5', 'R7', 'R9'],
-    'Local Brand|Gaming': ['RTX3050', 'RTX4050', 'RTX5050', 'RTX5060', 'RTX5070', 'RTX5070Ti', 'RTX5080', 'RTX5090', 'Radeon']
+    'Local Brand|Gaming': ['2050', 'RTX3050', 'RTX4050', 'RTX5050', 'RTX5060', 'RTX5070', 'RTX5070Ti', 'RTX5080', 'RTX5090', 'Radeon']
   };
   // nama merek yang dikenal -> Brand di tabel (sisanya = Local Brand)
   var BIG = { ASUS: 'Asus', ROG: 'Asus', ACER: 'Acer', LENOVO: 'Lenovo', HP: 'HP', MSI: 'MSI' };
@@ -168,6 +168,7 @@
       if (!spec.gpu) return '';
       var g = spec.gpu, cand = list.indexOf('RTX3050') >= 0 && g !== 'Radeon' ? 'RTX' + g : g;
       if (list.indexOf(cand) >= 0) return cand;
+      if (list.indexOf(g) >= 0) return g;   // mis. Local Brand Gaming "2050"
       var num = parseInt(g, 10);
       if (num >= 5070 && list.indexOf('5070 & Above') >= 0) return '5070 & Above';
       return '';
@@ -234,6 +235,8 @@
       spec: 'Lenovo Yoga Slim 7 14ILL11 | Intel Core Ultra 5/7 Series 2 (Lunar Lake), varian 1PID belum bisa dipastikan | GPU integrated Intel Arc 140V | 14" 2.8K 120Hz | Sumber: psref.lenovo.com', source: 'psref.lenovo.com' },
     'HP|EP0321TU': { model: 'HP Laptop 14-ep0321TU (BD0Y7PA)', segment: '14S', cpuText: 'Intel Core i3-1315U', gpuType: 'integrated', gpuText: 'Intel UHD Graphics', note: 'seri HP 14-ep dimasukkan ke segmen 14S',
       spec: 'HP Laptop 14-ep0321TU (BD0Y7PA) | Intel Core i3-1315U | RAM 4GB DDR4 | SSD 512GB | GPU integrated Intel UHD | 14" FHD | Sumber: hp.com/id-id', source: 'hp.com/id-id' },
+    'HP|EM0320AU': { model: 'HP Laptop 14-em0320AU', segment: '14S', cpuText: 'AMD Ryzen 3', gpuType: 'integrated', gpuText: 'AMD Radeon Graphics', note: 'aturan user: HP em0320AU = 14S / R3',
+      spec: 'HP Laptop 14-em0320AU | AMD Ryzen 3 | GPU integrated AMD Radeon | Segment 14S, CPU/GPU R3 (aturan user)', source: 'aturan user' },
     'HP|EM0530AU': { model: 'HP Laptop 14-em0530AU (BD0Y1PA)', segment: '14S', cpuText: 'AMD Ryzen 5', gpuType: 'integrated', gpuText: 'AMD Radeon Graphics', note: 'seri HP 14-em dimasukkan ke segmen 14S',
       spec: 'HP Laptop 14-em0530AU (BD0Y1PA) | AMD Ryzen 5 (seri pastinya tidak tercantum) | RAM 8GB DDR4 | SSD 512GB | GPU integrated AMD Radeon | 14" FHD | Sumber: hp.com/id-en', source: 'hp.com/id-en' }
   };
@@ -499,7 +502,7 @@
       var pieces = [];
       b.models.forEach(function (x) {
         var parts = x.split(/\s*[,;]\s*/).filter(Boolean);
-        var isType = function (p) { return /^[A-Za-z]/.test(p) && !/^(RTX|GTX|RAM|SSD|HDD|DDR|GEN|CORE|RYZEN|INTEL|AMD|[IRC][3579]\b|N\d{3,4}\b)/i.test(p); };
+        var isType = function (p) { return /[A-Za-z]/.test(p) && !/^\d{1,2}\s*(GB)?\s*\/\s*\d/i.test(p) && !/^\d+\s*(GB|TB)\b/i.test(p) && !/^(RTX|GTX|RAM|SSD|HDD|DDR|GEN|CORE|RYZEN|INTEL|AMD|[IRC][3579]\b|N\d{3,4}\b)/i.test(p); };
         if (parts.length > 1 && parts.every(isType)) pieces = pieces.concat(parts); else pieces.push(x);
       });
       var items = pieces.map(function (x) { var q = splitQty(x); return { model: q.model, qty: q.qty }; });
