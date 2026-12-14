@@ -185,7 +185,7 @@
   }
   // format pusat: selain 5 merek besar digabung jadi "Local Brand"
   var BIG5 = ['Asus', 'Acer', 'Lenovo', 'HP', 'MSI'];
-  var BRAND_FIX = { AXIO: 'Axioo', AXOO: 'Axioo', ADVANCE: 'Advan', INFINIC: 'Infinix', ZIREX: 'Zyrex', ASSUS: 'Asus', LENOFO: 'Lenovo' };
+  var BRAND_FIX = { AXIO: 'Axioo', AXOO: 'Axioo', ADVANCE: 'Advan', INFINIC: 'Infinix', ZIREX: 'Zyrex', ASSUS: 'Asus', LENOFO: 'Lenovo', LENO: 'Lenovo', LENOV: 'Lenovo', LNV: 'Lenovo' };   // LCC menulis "Leno" (merah) = Lenovo
   function pusatBrand(b) { return BIG5.indexOf(b) >= 0 ? b : 'Local Brand'; }
   function segmentsOf(b) { return SEGMENTS[pusatBrand(b)] || []; }
   function cpuGpuOf(b, seg) { return CPUGPU[pusatBrand(b) + '|' + seg] || []; }
@@ -506,12 +506,37 @@
     if (am && am.exact) return { brand: 'ASUS', word: '', named: false };
     return null;
   }
-  function parseLoose(text, dict) {
-    var out = { date: '', rows: [], skipped: [], warnings: [] };
+  // tanggal di dalam 1 baris tabel (boleh tanpa tahun): "7 Desember", "07/12/2026", "8-Des-26", "7/12 ..." di awal baris
+  var MONTH_RE = new RegExp('\\b(\\d{1,2})\\s*[-/. ]?\\s*(' + Object.keys(MONTHS).sort(function (a, b) { return b.length - a.length; }).join('|') + ')\\.?(?![A-Z])(?:\\s*[-/., ]?\\s*(\\d{4}|\\d{2})(?!\\d))?', 'i');
+  function guessYear(m, ref) {
+    var r = ref ? new Date(ref + 'T00:00:00') : new Date(), y = r.getFullYear();
+    if (m - (r.getMonth() + 1) > 6) y--;          // mis. laporan Desember dibaca di Januari
+    else if ((r.getMonth() + 1) - m > 6) y++;
+    return y;
+  }
+  function lineDate(ln, ref) {
+    var s = String(ln), m;
+    if ((m = s.match(MONTH_RE)) && MONTHS[m[2].toUpperCase()]) {
+      var mo = MONTHS[m[2].toUpperCase()], y = m[3] ? +m[3] : guessYear(mo, ref);
+      return { date: iso(y, mo, +m[1]), rest: (s.slice(0, m.index) + ' ' + s.slice(m.index + m[0].length)).trim() };
+    }
+    if ((m = s.match(/(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4}|\d{2})(?![\d\/])/)) && +m[2] >= 1 && +m[2] <= 12) {
+      return { date: iso(+m[3], +m[2], +m[1]), rest: (s.slice(0, m.index) + ' ' + s.slice(m.index + m[0].length)).trim() };
+    }
+    // tanpa tahun hanya di awal baris (setelah nomor urut), supaya "8/512" tidak dianggap tanggal
+    if ((m = s.match(/^(\d{1,3}[.)]?\s+)?(\d{1,2})[\/.-](\d{1,2})(?![\d\/])\s+/)) && +m[3] >= 1 && +m[3] <= 12 && +m[2] >= 1 && +m[2] <= 31) {
+      return { date: iso(guessYear(+m[3], ref), +m[3], +m[2]), rest: ((m[1] || '') + s.slice(m[0].length)).trim() };
+    }
+    return null;
+  }
+  function parseLoose(text, dict, refDate) {
+    var out = { date: '', rows: [], skipped: [], warnings: [], dates: [] }, cur = '';
     String(text || '').split(/\r?\n/).map(clean).forEach(function (ln) {
       if (!ln) return;
+      // tanggal kosong = ikut tanggal baris di atasnya; baris yang menulis tanggal memulai tanggal baru
+      var ld = lineDate(ln, refDate);
+      if (ld && ld.date) { cur = ld.date; if (!out.date) out.date = cur; if (out.dates.indexOf(cur) < 0) out.dates.push(cur); ln = ld.rest; if (!ln) return; }
       var u = ln.toUpperCase();
-      if (!out.date) { var d = parseDate(ln); if (d) out.date = d; }
       if (/^(TOTAL|JUMLAH|SUB ?TOTAL|GRAND|TGL|TANGGAL|DATE|NO\b|NAMA|BRAND\s+TIPE|MEREK)/.test(u)) return;
       var b = lineBrand(ln);
       if (!b) { if (/[A-Z]{2,}/.test(u) && /\d/.test(u)) out.skipped.push(ln); return; }
@@ -523,12 +548,13 @@
       // qty kecil di akhir setelah spesifikasi, mis. "... 8/256 2" atau "... R5 1"
       if (qty == null) {
         var m = model.match(/^(.*\S)\s+([1-9])$/);
-        if (m && /(\d\s*\/\s*\d+|GB|TB|\b[IRC][3579]\b|[A-Z]\d{3,}[A-Z0-9-]*)\s*$/i.test(m[1])) { model = m[1]; qty = +m[2]; }
+        if (m && /(\d\s*\/\s*\d+|GB|TB|\b[IRC][3579]\b|[A-Z]\d{3,}[A-Z0-9-]*|(?:RTX|GTX)\s?\d{4}(?:\s?TI)?)\s*$/i.test(m[1])) { model = m[1]; qty = +m[2]; }
       }
       var lead = model.match(/^([1-9])\s*(?:x|pcs|unit)\s+(\D.*)$/i);   // "2x Vivobook ...", "2 unit Hype ..."
       if (qty == null && lead) { qty = +lead[1]; model = lead[2]; }
       var row = makeRow(b.brand, model, qty == null ? 1 : qty, dict);
       if (qty == null) row.note = 'Qty tidak terbaca, dianggap 1';
+      row.date = cur;
       out.rows.push(row);
     });
     if (out.skipped.length) out.warnings.push(out.skipped.length + ' baris tidak dikenali mereknya, cek teks: ' + out.skipped.slice(0, 5).join(' | ') + (out.skipped.length > 5 ? ' …' : ''));

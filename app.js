@@ -63,6 +63,7 @@
     $('store').value = MODE_STORE[m] || s.store; $('store').disabled = !!MODE_STORE[m];
     $('editing').classList.toggle('hide', !s.editing || m !== 'input');
     $('modeCalosa').classList.toggle('hide', m !== 'calosa'); $('modeLcc').classList.toggle('hide', m !== 'lcc');
+    $('draftTable').classList.toggle('with-date', m === 'lcc');
     $('rawLabel').textContent = m === 'lcc' ? 'Teks hasil baca gambar (cek & perbaiki kalau ada yang salah)' : m === 'calosa' ? 'Tempel laporan promotor dari WhatsApp' : 'Tempel laporan dari WhatsApp';
     showStoreInfo();
     if (draft) renderDraft(); else $('result').classList.add('hide');
@@ -90,8 +91,11 @@
     if (!raw.trim()) { toast('Tempel dulu teks laporannya'); return; }
     var p = SO.parseReport(raw), res = SO.toRows(p, typeDict);
     if (!res.rows.length && !/SELL\s?OUT|NO\s*SALE/i.test(raw)) {
-      var lo = SO.parseLoose(raw, typeDict);
-      if (lo.rows.length) { res = { rows: lo.rows, warnings: lo.warnings }; p = { date: lo.date || p.date, achieve: {} }; }
+      var lo = SO.parseLoose(raw, typeDict, $('date').value);
+      if (lo.rows.length) {
+        res = { rows: lo.rows, warnings: lo.warnings }; p = { date: lo.date || p.date, achieve: {} };
+        if (lo.dates.length > 1) res.warnings.unshift('Ada ' + lo.dates.length + ' tanggal di laporan ini (' + lo.dates.map(fmtDate).join(', ') + '). Baris yang tanggalnya kosong ikut tanggal di atasnya; cek kolom Tanggal sebelum simpan.');
+      }
     }
     if (p.date) $('date').value = p.date;
     else if (!$('date').value) res.warnings.unshift('Tanggal tidak terbaca dari laporan, isi manual di kolom Tanggal.');
@@ -121,10 +125,13 @@
     $('sum').textContent = draft.rows.length + ' baris · ' + qty + ' unit' +
       (p.achieve && p.achieve.unit != null ? ' · Pencapaian Unit ' + p.achieve.unit : '') + (p.achieve && p.achieve.accy != null ? ' / Accy ' + p.achieve.accy : '');
     $('noRows').classList.toggle('hide', draft.rows.length > 0);
+    var withDate = mode === 'lcc';
+    $('draftTable').classList.toggle('with-date', withDate);
     $('rows').innerHTML = draft.rows.map(function (r, i) {
       var segs = SO.segmentsOf(r.brand), cg = SO.cpuGpuOf(r.brand, r.segment);
       return '<tr data-i="' + i + '">' +
         '<td>' + (i + 1) + '</td>' +
+        '<td class="c-date"><input type="date" data-f="date" value="' + esc(r.date || $('date').value) + '"></td>' +
         '<td><select data-f="brand">' + opt(brandList(), r.brand) + '<option value="__other">Merek lain…</option></select>' +
           (SO.pusatBrand(r.brand) !== r.brand ? '<div class="small muted">Pusat: Local Brand</div>' : '') + '</td>' +
         '<td><select data-f="segment" class="' + (r.segment ? '' : 'need') + '">' + opt(segs, r.segment, true) + '</select></td>' +
@@ -183,6 +190,7 @@
     if (!date) { toast('Isi tanggal laporan'); $('date').focus(); return; }
     var empty = draft.rows.filter(function (r) { return !r.segment || !r.cpugpu || !(r.qty > 0); }).length;
     if (empty && !confirm(empty + ' baris masih ada Segment / CPU/GPU / Qty yang kosong. Simpan juga?')) return;
+    if (mode === 'lcc') { saveLccByDate(st, date); return; }
     if (mode !== 'input') { mergeSave(st, date); return; }
     var dup = reports.filter(function (x) { return x.date === date && x.storeCode === st.code && x.id !== draft.id; })[0];
     if (dup && !confirm('Sudah ada laporan ' + st.name + ' tanggal ' + fmtDate(date) + '. Ganti dengan yang ini?')) return;
@@ -204,13 +212,33 @@
   /* ---------- simpan gabung (tab Calosa Panjaitan & LCC) ---------- */
   function strHash(s) { var h = 5381; for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
   function joinText(a, b) { if (!b) return a || ''; if (!a) return b; return a.split(' ; ').indexOf(b) >= 0 ? a : a + ' ; ' + b; }
-  function mergeSave(st, date) {
+  // LCC: tiap baris punya tanggal sendiri (kosong = tanggal di atasnya) -> simpan per tanggal
+  function saveLccByDate(st, formDate) {
+    var groups = {}, order = [], all = draft;
+    all.rows.forEach(function (r) { var d = r.date || formDate; if (!groups[d]) { groups[d] = []; order.push(d); } groups[d].push(r); });
+    order.sort();
+    var exist = order.filter(function (d) { return reports.some(function (x) { return x.date === d && x.storeCode === st.code; }); });
+    if (exist.length && !confirm('Sudah ada data LCC untuk ' + exist.map(fmtDate).join(', ') + '. Tambahkan ke data itu? Baris dengan brand, segment dan CPU/GPU sama akan digabung qty-nya.')) return;
+    var raw = $('raw').value, msgs = [];
+    order.forEach(function (d) {
+      draft = { rows: groups[d], warnings: [] };
+      var r = mergeSave(st, d, { quiet: true, raw: raw, noConfirm: true });
+      if (r) msgs.push(fmtDate(d) + ': ' + r.merged + ' digabung, ' + r.added + ' baru');
+    });
+    draft = all;
+    if (!msgs.length) return;
+    toast('LCC tersimpan (' + order.length + ' tanggal) · ' + msgs.join(' · '));
+    draft = null; $('raw').value = ''; $('result').classList.add('hide'); $('lccPrev').classList.add('hide'); $('lccStatus').textContent = '';
+    updateCount();
+  }
+  function mergeSave(st, date, o) {
+    o = o || {};
     var who = mode === 'calosa' ? ((document.querySelector('input[name=promo]:checked') || {}).value || '') : 'LCC';
     if (!who) { toast('Pilih promotor dulu: Hellen atau Fatchu'); $('promoPick').scrollIntoView({ block: 'center' }); return; }
-    var raw = $('raw').value, sig = strHash(who + '|' + raw.trim().replace(/\s+/g, ' ') + '|' + JSON.stringify(draft.rows.map(function (r) { return [r.brand, r.segment, r.cpugpu, r.qty]; })));
+    var raw = o.raw != null ? o.raw : $('raw').value, sig = strHash(who + '|' + raw.trim().replace(/\s+/g, ' ') + '|' + JSON.stringify(draft.rows.map(function (r) { return [r.brand, r.segment, r.cpugpu, r.qty]; })));
     var rec = reports.filter(function (x) { return x.date === date && x.storeCode === st.code; })[0];
     if (rec && (rec.parts || []).indexOf(sig) >= 0 && !confirm('Laporan ' + who + ' yang sama sudah pernah disimpan untuk ' + fmtDate(date) + '. Tambahkan lagi? (qty akan dobel)')) return;
-    if (rec && mode === 'lcc' && !confirm('Sudah ada data LCC tanggal ' + fmtDate(date) + ' (' + rec.rows.length + ' baris). Tambahkan ke data itu? Baris dengan brand, segment dan CPU/GPU sama akan digabung qty-nya.')) return;
+    if (rec && mode === 'lcc' && !o.noConfirm && !confirm('Sudah ada data LCC tanggal ' + fmtDate(date) + ' (' + rec.rows.length + ' baris). Tambahkan ke data itu? Baris dengan brand, segment dan CPU/GPU sama akan digabung qty-nya.')) return;
     learnTypes(draft.rows);
     if (!rec) {
       rec = { id: uid(), date: date, storeCode: st.code, storeName: st.name, branch: st.branch, am: settings.am || SO.AM_NAME, raw: '', rows: [], parts: [] };
@@ -228,6 +256,7 @@
     rec.raw = (rec.raw ? rec.raw + '\n\n' : '') + '--- ' + who + ' ---\n' + raw;
     rec.parts = (rec.parts || []).concat(sig); rec.savedAt = new Date().toISOString();
     if (!save(KEY_REP, reports)) return;
+    if (o.quiet) return { merged: merged, added: added };
     toast((mode === 'calosa' ? who + ' → ' : '') + st.name.split(' - ').slice(0, 2).join(' - ') + ', ' + fmtDate(date) + ': ' + merged + ' baris digabung, ' + added + ' baris baru (total ' + rec.rows.length + ' baris)');
     draft = null; $('raw').value = ''; $('result').classList.add('hide');
     if (mode === 'lcc') { $('lccPrev').classList.add('hide'); $('lccStatus').textContent = ''; }

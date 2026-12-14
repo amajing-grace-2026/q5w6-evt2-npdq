@@ -92,3 +92,4 @@ table.plain tr.need td { background: var(--warn); }
 .pill-opt:has(input:checked) { background: var(--pri); border-color: var(--pri); color: var(--pri-ink); font-weight: 600; }
 .lcc-prev { max-height: 160px; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; }
 select:disabled { opacity: .85; }
+table.edit .c-date { display: none; } table.edit.with-date .c-date { display: table-cell; } table.edit .c-date input { width: 140px; }
