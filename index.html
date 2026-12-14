@@ -15,6 +15,8 @@
   <div class="brand"><img src="ikon.svg" alt=""><div><b>Sellout Konverter</b><small>Laporan WA → Excel Daily Sellout</small></div></div>
   <nav class="tabs" id="tabs">
     <button data-tab="input" class="on">Input</button>
+    <button data-tab="calosa">Calosa Panjaitan</button>
+    <button data-tab="lcc">LCC</button>
     <button data-tab="data">Data <span id="cnt" class="pill">0</span></button>
     <button data-tab="pusat">Format Pusat</button>
     <button data-tab="inv">Inventory</button>
@@ -26,6 +28,23 @@
   <!-- ============ INPUT ============ -->
   <section id="tab-input" class="tab on">
     <div class="card">
+      <!-- khusus tab Calosa Panjaitan -->
+      <div id="modeCalosa" class="mode-box hide">
+        <h2>Calosa Panjaitan</h2>
+        <p class="muted small">Laporan promotor masuk ke FS Name <b>Calosa Laptop &amp; Gadget Store - Panjaitan - Malang</b>. Kalau tanggal, brand, segment dan CPU/GPU sama dengan data yang sudah ada, qty-nya digabung jadi 1 baris; kalau belum ada, ditambahkan sebagai baris baru.</p>
+        <div class="seg-pick" id="promoPick">
+          <span class="small muted">Promotor:</span>
+          <label class="pill-opt"><input type="radio" name="promo" value="Hellen"> Hellen</label>
+          <label class="pill-opt"><input type="radio" name="promo" value="Fatchu"> Fatchu</label>
+        </div>
+      </div>
+      <!-- khusus tab LCC -->
+      <div id="modeLcc" class="mode-box hide">
+        <h2>LCC (Lumajang Computer Center)</h2>
+        <p class="muted small">Upload / tarik / tempel (Ctrl+V) gambar laporan. Teks di gambar dibaca langsung di perangkat ini (tanpa API key; pertama kali perlu internet untuk mengunduh pembaca teks ±10 MB). Hasil bacaan muncul di kotak teks: cek &amp; perbaiki dulu kalau ada yang salah baca, lalu Proses laporan.</p>
+        <label class="filebtn drop"><span class="dz-t">Pilih gambar laporan (.jpg / .png)</span><small class="dz-s">klik untuk pilih, tarik &amp; lepas, atau tempel screenshot (Ctrl+V)</small><input type="file" id="lccImg" accept=".jpg,.jpeg,.png,.webp,image/*"></label>
+        <div class="row"><img id="lccPrev" class="lcc-prev hide" alt="gambar laporan"><span id="lccStatus" class="small muted"></span></div>
+      </div>
       <div class="grid2">
         <label>FS Name (toko)
           <select id="store"></select>
@@ -35,7 +54,7 @@
         </label>
       </div>
       <div id="storeInfo" class="muted small"></div>
-      <label>Tempel laporan dari WhatsApp
+      <label><span id="rawLabel">Tempel laporan dari WhatsApp</span>
         <textarea id="raw" rows="10" placeholder="TGL: 29 NOVEMBER 2026&#10;...&#10;Sellout NB &amp; NR&#10;...&#10;Sellout Offline Competitor&#10;Lenovo :0&#10;..."></textarea>
       </label>
       <div class="row">

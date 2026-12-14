@@ -42,11 +42,30 @@
     var b = e.target.closest('button'); if (!b) return;
     showTab(b.dataset.tab);
   });
+  var INPUT_MODES = ['input', 'calosa', 'lcc'], mode = 'input', modeState = {};
+  var MODE_STORE = { calosa: 'EJ44A-1405', lcc: 'EJ44B-1410' };   // Calosa Panjaitan, Lumajang Computer Center
   function showTab(name) {
+    var sec = INPUT_MODES.indexOf(name) >= 0 ? 'input' : name;
     document.querySelectorAll('#tabs button').forEach(function (x) { x.classList.toggle('on', x.dataset.tab === name); });
-    document.querySelectorAll('.tab').forEach(function (x) { x.classList.toggle('on', x.id === 'tab-' + name); });
+    document.querySelectorAll('.tab').forEach(function (x) { x.classList.toggle('on', x.id === 'tab-' + sec); });
+    if (sec === 'input') setMode(name);
     if (name === 'data') renderList();
     if (name === 'pusat') renderPusat();
+  }
+
+  // simpan isi form mode lama, tampilkan isi form mode baru (tiap tab punya draft sendiri)
+  function setMode(m) {
+    if (m === mode) return;
+    modeState[mode] = { raw: $('raw').value, date: $('date').value, store: $('store').value, draft: draft, editing: !$('editing').classList.contains('hide') };
+    var s = modeState[m] || { raw: '', date: '', store: m === 'input' ? (settings.lastStore || '') : '', draft: null, editing: false };
+    mode = m;
+    $('raw').value = s.raw; $('date').value = s.date; draft = s.draft;
+    $('store').value = MODE_STORE[m] || s.store; $('store').disabled = !!MODE_STORE[m];
+    $('editing').classList.toggle('hide', !s.editing || m !== 'input');
+    $('modeCalosa').classList.toggle('hide', m !== 'calosa'); $('modeLcc').classList.toggle('hide', m !== 'lcc');
+    $('rawLabel').textContent = m === 'lcc' ? 'Teks hasil baca gambar (cek & perbaiki kalau ada yang salah)' : m === 'calosa' ? 'Tempel laporan promotor dari WhatsApp' : 'Tempel laporan dari WhatsApp';
+    showStoreInfo();
+    if (draft) renderDraft(); else $('result').classList.add('hide');
   }
 
   /* ---------- store dropdowns ---------- */
@@ -70,6 +89,10 @@
     var raw = $('raw').value;
     if (!raw.trim()) { toast('Tempel dulu teks laporannya'); return; }
     var p = SO.parseReport(raw), res = SO.toRows(p, typeDict);
+    if (!res.rows.length && !/SELL\s?OUT|NO\s*SALE/i.test(raw)) {
+      var lo = SO.parseLoose(raw, typeDict);
+      if (lo.rows.length) { res = { rows: lo.rows, warnings: lo.warnings }; p = { date: lo.date || p.date, achieve: {} }; }
+    }
     if (p.date) $('date').value = p.date;
     else if (!$('date').value) res.warnings.unshift('Tanggal tidak terbaca dari laporan, isi manual di kolom Tanggal.');
     res.rows.forEach(function (r) { r.id = uid(); var c = specCache[cacheKey(r.src)]; if (c && !r.remarks2) r.remarks2 = c; });
@@ -160,6 +183,7 @@
     if (!date) { toast('Isi tanggal laporan'); $('date').focus(); return; }
     var empty = draft.rows.filter(function (r) { return !r.segment || !r.cpugpu || !(r.qty > 0); }).length;
     if (empty && !confirm(empty + ' baris masih ada Segment / CPU/GPU / Qty yang kosong. Simpan juga?')) return;
+    if (mode !== 'input') { mergeSave(st, date); return; }
     var dup = reports.filter(function (x) { return x.date === date && x.storeCode === st.code && x.id !== draft.id; })[0];
     if (dup && !confirm('Sudah ada laporan ' + st.name + ' tanggal ' + fmtDate(date) + '. Ganti dengan yang ini?')) return;
     if (dup) reports = reports.filter(function (x) { return x !== dup; });
@@ -175,6 +199,95 @@
     toast('Tersimpan: ' + st.name + ', ' + fmtDate(date) + ' (' + rec.rows.length + ' baris)');
     draft = null; $('raw').value = ''; $('result').classList.add('hide'); $('editing').classList.add('hide');
     updateCount();
+  });
+
+  /* ---------- simpan gabung (tab Calosa Panjaitan & LCC) ---------- */
+  function strHash(s) { var h = 5381; for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
+  function joinText(a, b) { if (!b) return a || ''; if (!a) return b; return a.split(' ; ').indexOf(b) >= 0 ? a : a + ' ; ' + b; }
+  function mergeSave(st, date) {
+    var who = mode === 'calosa' ? ((document.querySelector('input[name=promo]:checked') || {}).value || '') : 'LCC';
+    if (!who) { toast('Pilih promotor dulu: Hellen atau Fatchu'); $('promoPick').scrollIntoView({ block: 'center' }); return; }
+    var raw = $('raw').value, sig = strHash(who + '|' + raw.trim().replace(/\s+/g, ' ') + '|' + JSON.stringify(draft.rows.map(function (r) { return [r.brand, r.segment, r.cpugpu, r.qty]; })));
+    var rec = reports.filter(function (x) { return x.date === date && x.storeCode === st.code; })[0];
+    if (rec && (rec.parts || []).indexOf(sig) >= 0 && !confirm('Laporan ' + who + ' yang sama sudah pernah disimpan untuk ' + fmtDate(date) + '. Tambahkan lagi? (qty akan dobel)')) return;
+    if (rec && mode === 'lcc' && !confirm('Sudah ada data LCC tanggal ' + fmtDate(date) + ' (' + rec.rows.length + ' baris). Tambahkan ke data itu? Baris dengan brand, segment dan CPU/GPU sama akan digabung qty-nya.')) return;
+    learnTypes(draft.rows);
+    if (!rec) {
+      rec = { id: uid(), date: date, storeCode: st.code, storeName: st.name, branch: st.branch, am: settings.am || SO.AM_NAME, raw: '', rows: [], parts: [] };
+      reports.push(rec);
+    }
+    var merged = 0, added = 0;
+    draft.rows.forEach(function (r) {
+      var nr = { brand: r.brand, segment: r.segment, cpugpu: r.cpugpu, qty: Number(r.qty) || 0, remarks: (mode === 'calosa' ? who + ': ' : '') + (r.remarks || ''),
+        remarks2: r.remarks2 || '', flag: !!r.flag, src: r.src || '' };
+      // tanggal sama (1 laporan per tanggal) + brand + segment + CPU/GPU sama -> qty digabung
+      var m = nr.segment && nr.cpugpu ? rec.rows.filter(function (x) { return x.brand === nr.brand && x.segment === nr.segment && x.cpugpu === nr.cpugpu; })[0] : null;
+      if (m) { m.qty = (Number(m.qty) || 0) + nr.qty; m.remarks = joinText(m.remarks, nr.remarks); m.remarks2 = joinText(m.remarks2, nr.remarks2); m.flag = m.flag || nr.flag; merged++; }
+      else { rec.rows.push(nr); added++; }
+    });
+    rec.raw = (rec.raw ? rec.raw + '\n\n' : '') + '--- ' + who + ' ---\n' + raw;
+    rec.parts = (rec.parts || []).concat(sig); rec.savedAt = new Date().toISOString();
+    if (!save(KEY_REP, reports)) return;
+    toast((mode === 'calosa' ? who + ' → ' : '') + st.name.split(' - ').slice(0, 2).join(' - ') + ', ' + fmtDate(date) + ': ' + merged + ' baris digabung, ' + added + ' baris baru (total ' + rec.rows.length + ' baris)');
+    draft = null; $('raw').value = ''; $('result').classList.add('hide');
+    if (mode === 'lcc') { $('lccPrev').classList.add('hide'); $('lccStatus').textContent = ''; }
+    updateCount();
+  }
+
+  /* ---------- LCC: baca teks dari gambar (Tesseract.js, gratis, tanpa API key) ---------- */
+  var tessP = null, tessWorker = null;
+  function lccStatus(t) { $('lccStatus').textContent = t; }
+  function loadTess() {
+    if (window.Tesseract) return Promise.resolve();
+    if (!tessP) tessP = new Promise(function (res, rej) {
+      var s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+      s.onload = res; s.onerror = function () { tessP = null; rej(new Error('pembaca teks gagal diunduh (perlu internet sekali di awal)')); };
+      document.head.appendChild(s);
+    });
+    return tessP;
+  }
+  function getWorker() {
+    if (tessWorker) return Promise.resolve(tessWorker);
+    return Tesseract.createWorker('eng', 1, { logger: function (m) {
+      if (m.status === 'recognizing text') lccStatus('Membaca teks di gambar… ' + Math.round((m.progress || 0) * 100) + '%');
+      else if (/load|initializ/i.test(m.status || '')) lccStatus('Menyiapkan pembaca teks… ' + Math.round((m.progress || 0) * 100) + '%');
+    } }).then(function (w) { tessWorker = w; return w; });
+  }
+  // perbesar & ubah ke abu-abu kontras supaya lebih mudah dibaca
+  function prepImage(file) {
+    return createImageBitmap(file).then(function (bmp) {
+      var k = Math.min(3, Math.max(1, 1800 / bmp.width)), c = document.createElement('canvas');
+      c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      var g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(bmp, 0, 0, c.width, c.height);
+      var d = g.getImageData(0, 0, c.width, c.height), p = d.data, lo = 255, hi = 0, i, v;
+      for (i = 0; i < p.length; i += 4) { v = 0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2]; p[i] = v; if (v < lo) lo = v; if (v > hi) hi = v; }
+      var span = Math.max(1, hi - lo);
+      for (i = 0; i < p.length; i += 4) { v = (p[i] - lo) * 255 / span; p[i] = p[i + 1] = p[i + 2] = v; }
+      g.putImageData(d, 0, 0);
+      return c;
+    });
+  }
+  function readImage(file) {
+    if (!file || !/^image\//.test(file.type || '') && !/\.(jpe?g|png|webp)$/i.test(file.name || '')) { toast('File harus gambar (.jpg / .png)'); return; }
+    var url = URL.createObjectURL(file);
+    $('lccPrev').src = url; $('lccPrev').classList.remove('hide');
+    lccStatus('Menyiapkan pembaca teks…');
+    loadTess().then(getWorker).then(function (w) { return prepImage(file).then(function (c) { return w.recognize(c); }); })
+      .then(function (r) {
+        var text = (r.data.text || '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+        if (!text) { lccStatus('Tidak ada teks yang terbaca. Coba gambar yang lebih jelas, atau ketik manual di kotak teks.'); return; }
+        $('raw').value = text;
+        lccStatus('Selesai dibaca (' + text.split('\n').length + ' baris teks). Cek kotak teks, lalu lihat hasil di bawah.');
+        $('btnParse').click();
+      }).catch(function (e) { lccStatus('Gagal membaca gambar: ' + e.message); });
+  }
+  $('lccImg').addEventListener('change', function () { var f = this.files[0]; this.value = ''; readImage(f); });
+  document.addEventListener('paste', function (e) {
+    if (mode !== 'lcc' || !$('tab-input').classList.contains('on')) return;
+    var it = Array.prototype.filter.call((e.clipboardData && e.clipboardData.items) || [], function (x) { return x.kind === 'file' && /^image\//.test(x.type); })[0];
+    if (!it) return;
+    e.preventDefault(); readImage(it.getAsFile());
   });
 
   /* ---------- data ---------- */
@@ -206,9 +319,10 @@
       reports = reports.filter(function (x) { return x.id !== id; }); save(KEY_REP, reports); updateCount(); renderList();
     }
     if (b.dataset.act === 'edit') {
+      showTab('input');
       $('store').value = r.storeCode; showStoreInfo(); $('date').value = r.date; $('raw').value = r.raw || '';
       draft = { id: r.id, rows: r.rows.map(function (x) { var y = Object.assign({}, x); y.id = uid(); return y; }), warnings: [], parsed: null };
-      $('editing').classList.remove('hide'); renderDraft(); showTab('input'); window.scrollTo(0, 0);
+      $('editing').classList.remove('hide'); renderDraft(); window.scrollTo(0, 0);
     }
   });
 

@@ -487,6 +487,54 @@
     return out;
   }
 
+  /* ---------- pengurai longgar: teks hasil baca gambar (tanpa judul bagian seperti di laporan WA) ---------- */
+  // kata seri -> merek, untuk baris yang tidak menulis mereknya ("Vivobook 14 A1404VA", "Hype 5 i5")
+  var SERIES_BRAND = { VIVOBOOK: 'ASUS', ZENBOOK: 'ASUS', TUF: 'ASUS', ROG: 'ASUS', EXPERTBOOK: 'ASUS', PROART: 'ASUS',
+    IDEAPAD: 'LENOVO', LOQ: 'LENOVO', LEGION: 'LENOVO', YOGA: 'LENOVO', THINKPAD: 'LENOVO', THINKBOOK: 'LENOVO',
+    ASPIRE: 'ACER', NITRO: 'ACER', SWIFT: 'ACER', PREDATOR: 'ACER', EXTENSA: 'ACER', TRAVELMATE: 'ACER',
+    VICTUS: 'HP', OMEN: 'HP', PAVILION: 'HP', OMNIBOOK: 'HP', ELITEBOOK: 'HP', PROBOOK: 'HP',
+    KATANA: 'MSI', CYBORG: 'MSI', PRESTIGE: 'MSI', MODERN: 'MSI',
+    MYBOOK: 'AXIOO', SLIMBOOK: 'AXIOO', HYPE: 'AXIOO', PONGO: 'AXIOO', XBOOK: 'INFINIX', INBOOK: 'INFINIX', SOULMATE: 'ADVAN', WORKPRO: 'ADVAN', WORKPLUS: 'ADVAN' };
+  function lineBrand(line) {
+    var words = line.toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter(Boolean);
+    for (var i = 0; i < words.length; i++) {
+      var w = words[i];
+      if (BIG[w] || LOCAL_KNOWN.indexOf(w) >= 0 || BRAND_FIX[w]) return { brand: BIG[w] ? (w === 'ROG' ? 'ASUS' : w) : (BRAND_FIX[w] ? BRAND_FIX[w].toUpperCase() : w), word: words[i], named: true };
+      if (SERIES_BRAND[w]) return { brand: SERIES_BRAND[w], word: '', named: false };
+    }
+    var am = asusMatch(line, readSpec(line));
+    if (am && am.exact) return { brand: 'ASUS', word: '', named: false };
+    return null;
+  }
+  function parseLoose(text, dict) {
+    var out = { date: '', rows: [], skipped: [], warnings: [] };
+    String(text || '').split(/\r?\n/).map(clean).forEach(function (ln) {
+      if (!ln) return;
+      var u = ln.toUpperCase();
+      if (!out.date) { var d = parseDate(ln); if (d) out.date = d; }
+      if (/^(TOTAL|JUMLAH|SUB ?TOTAL|GRAND|TGL|TANGGAL|DATE|NO\b|NAMA|BRAND\s+TIPE|MEREK)/.test(u)) return;
+      var b = lineBrand(ln);
+      if (!b) { if (/[A-Z]{2,}/.test(u) && /\d/.test(u)) out.skipped.push(ln); return; }
+      // nomor urut di depan (kolom "No") dibuang, bukan qty
+      var body = stripBullet(ln).replace(/^\d{1,3}[.)]?\s+(?=[A-Za-z])/, '');
+      // buang nama merek di depan (kalau ada) supaya tipe bersih
+      if (b.named) body = body.replace(new RegExp('^\\s*' + b.word + '\\b[\\s:.-]*', 'i'), '').trim();
+      var q = splitQty(body), qty = q.qty, model = q.model;
+      // qty kecil di akhir setelah spesifikasi, mis. "... 8/256 2" atau "... R5 1"
+      if (qty == null) {
+        var m = model.match(/^(.*\S)\s+([1-9])$/);
+        if (m && /(\d\s*\/\s*\d+|GB|TB|\b[IRC][3579]\b|[A-Z]\d{3,}[A-Z0-9-]*)\s*$/i.test(m[1])) { model = m[1]; qty = +m[2]; }
+      }
+      var lead = model.match(/^([1-9])\s*(?:x|pcs|unit)\s+(\D.*)$/i);   // "2x Vivobook ...", "2 unit Hype ..."
+      if (qty == null && lead) { qty = +lead[1]; model = lead[2]; }
+      var row = makeRow(b.brand, model, qty == null ? 1 : qty, dict);
+      if (qty == null) row.note = 'Qty tidak terbaca, dianggap 1';
+      out.rows.push(row);
+    });
+    if (out.skipped.length) out.warnings.push(out.skipped.length + ' baris tidak dikenali mereknya, cek teks: ' + out.skipped.slice(0, 5).join(' | ') + (out.skipped.length > 5 ? ' …' : ''));
+    return out;
+  }
+
   /* hasil pengurai -> baris tabel */
   function toRows(parsed, dict) {
     var rows = [], warns = parsed.warnings.slice();
@@ -1104,7 +1152,7 @@
     parseDate: parseDate, readSpec: readSpec, guessSegment: guessSegment, pickCpuGpu: pickCpuGpu,
     buildRemarks: buildRemarks, makeRow: makeRow, TYPE_SEED: TYPE_SEED, findType: findType, elsMatch: elsMatch, asusMatch: asusMatch, typeKey: typeKey, typeName: typeName, applyInfo: applyInfo, parseReport: parseReport, toRows: toRows,
     excelSerial: excelSerial, sellGrid: sellGrid, invGrid: invGrid,
-    findHeader: findHeader, resolveStore: resolveStore, convertSellRow: convertSellRow, convertInvRow: convertInvRow, convertWorkbook: convertWorkbook, asReports: asReports,
+    findHeader: findHeader, resolveStore: resolveStore, convertSellRow: convertSellRow, convertInvRow: convertInvRow, convertWorkbook: convertWorkbook, asReports: asReports, parseLoose: parseLoose,
     skuOf: skuOf, invCpuGpu: invCpuGpu, findTable: findTable, invRapikan: invRapikan, invHitung: invHitung, invRapikanGrid: invRapikanGrid, invHitungGrid: invHitungGrid,
     invRapikanGroup: invRapikanGroup, invHitungPusat: invHitungPusat, invPusatGrid: invPusatGrid, asusSegCg: asusSegCg, invHitungGroup: invHitungGroup, invRapikanGroupGrid: invRapikanGroupGrid, invHitungGroupGrid: invHitungGroupGrid
   };

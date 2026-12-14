@@ -85,3 +85,10 @@ table.plain tr.need td { background: var(--warn); }
 .filebtn.drop .dz-s { color: var(--muted); font-size: 12.5px; }
 .filebtn.dragover { border-color: var(--pri) !important; border-style: solid !important; background: color-mix(in srgb, var(--pri) 12%, var(--card)) !important; }
 @media (min-width: 640px) { .grid2.even { grid-template-columns: 1fr 1fr; } }
+.mode-box { margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.seg-pick { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.pill-opt { display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 7px 16px; border: 1px solid var(--line); border-radius: 20px; color: var(--ink); font-size: 14px; cursor: pointer; background: var(--card); }
+.pill-opt input { display: inline; width: auto; margin: 0; }
+.pill-opt:has(input:checked) { background: var(--pri); border-color: var(--pri); color: var(--pri-ink); font-weight: 600; }
+.lcc-prev { max-height: 160px; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; }
+select:disabled { opacity: .85; }
